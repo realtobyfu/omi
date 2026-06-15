@@ -329,9 +329,13 @@ struct ConversationDetailView: View {
             // Inline action buttons
             inlineActionButtons
         }
-        .padding(.horizontal, 24)
-        .padding(.vertical, 16)
-        .background(OmiColors.backgroundTertiary.opacity(0.5))
+        .padding(.horizontal, OmiSpace.lg)
+        .padding(.vertical, OmiSpace.md)
+        .omiGlass(.chrome, radius: 0)
+        .overlay(
+            Rectangle().fill(OmiColors.border.opacity(0.4)).frame(height: 1),
+            alignment: .bottom
+        )
         .alert("Edit Conversation Title", isPresented: $showEditDialog) {
             TextField("Title", text: $editedTitle)
             Button("Cancel", role: .cancel) { }
@@ -643,7 +647,11 @@ struct ConversationDetailView: View {
             }
             .padding(.horizontal, 20)
             .padding(.vertical, 14)
-            .background(OmiColors.backgroundTertiary.opacity(0.5))
+            .omiGlass(.chrome, radius: 0)
+            .overlay(
+                Rectangle().fill(OmiColors.border.opacity(0.4)).frame(height: 1),
+                alignment: .bottom
+            )
 
             // Drawer content
             if displayConversation.transcriptSegments.isEmpty && !isLoadingConversation {

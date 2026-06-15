@@ -307,7 +307,7 @@ struct SidebarView: View {
         .frame(maxHeight: .infinity)
       }
       .frame(maxWidth: currentWidth + dragOffset, maxHeight: .infinity, alignment: .top)
-      .background(Color.clear)
+      .omiGlass(.sidebar, radius: 0)
       .animation(.easeInOut(duration: 0.2), value: isCollapsed)
 
       // Drag handle

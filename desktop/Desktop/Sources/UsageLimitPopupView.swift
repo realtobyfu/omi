@@ -110,15 +110,7 @@ struct UsageLimitPopupView: View {
         .padding(.bottom, 28)
       }
       .frame(width: 380)
-      .background(
-        RoundedRectangle(cornerRadius: 16)
-          .fill(OmiColors.backgroundRaised)
-          .overlay(
-            RoundedRectangle(cornerRadius: 16)
-              .stroke(OmiColors.border, lineWidth: 1)
-          )
-      )
-      .shadow(color: .black.opacity(0.5), radius: 24, y: 8)
+      .omiGlass(.popover, radius: 16)
     }
     .transition(.opacity.animation(.easeInOut(duration: 0.2)))
   }

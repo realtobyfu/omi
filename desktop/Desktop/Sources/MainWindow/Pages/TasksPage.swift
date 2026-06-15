@@ -2592,9 +2592,17 @@ struct TasksPage: View {
                 taskSettingsButton
             }
         }
-        .padding(.horizontal, 16)
-        .padding(.top, 16)
-        .padding(.bottom, 12)
+        .padding(.horizontal, OmiSpace.md)
+        .padding(.top, OmiSpace.md)
+        .padding(.bottom, OmiSpace.sm)
+        .frame(maxWidth: .infinity)
+        // Search + filters + toolbar are the page's top chrome → glass bar.
+        // The task list below stays on solid surfaces (preserves drag/swipe/inline-edit).
+        .omiGlass(.chrome, radius: 0)
+        .overlay(
+            Rectangle().fill(OmiColors.border.opacity(0.4)).frame(height: 1),
+            alignment: .bottom
+        )
         .alert("Save Filter View", isPresented: $showSaveFilterAlert) {
             TextField("View name", text: $saveFilterName)
             Button("Save") {
@@ -5378,4 +5386,37 @@ struct KeyboardHintBar: View {
                 .foregroundColor(OmiColors.textTertiary)
         }
     }
+}
+
+// MARK: - Previews
+
+// Wide (~900pt) and narrow (~540pt), each in light AND dark. OmiColors resolve
+// via NSAppearance, which `.preferredColorScheme` drives — so each scheme gets
+// its own #Preview (two siblings in one container would fight over the window).
+@MainActor
+private func tasksPagePreview(width: CGFloat) -> some View {
+    let chatProvider = ChatProvider()
+    return TasksPage(
+        viewModel: TasksViewModel(),
+        chatCoordinator: TaskChatCoordinator(chatProvider: chatProvider),
+        chatProvider: chatProvider
+    )
+    .frame(width: width, height: 640)
+    .background(OmiColors.backgroundPrimary)
+}
+
+#Preview("Tasks — Wide · Light") {
+    tasksPagePreview(width: 900).preferredColorScheme(.light)
+}
+
+#Preview("Tasks — Wide · Dark") {
+    tasksPagePreview(width: 900).preferredColorScheme(.dark)
+}
+
+#Preview("Tasks — Narrow · Light") {
+    tasksPagePreview(width: 540).preferredColorScheme(.light)
+}
+
+#Preview("Tasks — Narrow · Dark") {
+    tasksPagePreview(width: 540).preferredColorScheme(.dark)
 }

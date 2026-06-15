@@ -299,6 +299,22 @@ actor MemoryStorage {
         }
     }
 
+    /// Fetch multiple memories by backend ID in a single query, returned newest-first.
+    /// Used by the Brain Map to list the memories behind a tapped entity.
+    func getMemoriesByBackendIds(_ backendIds: [String]) async throws -> [ServerMemory] {
+        guard !backendIds.isEmpty else { return [] }
+        let db = try await ensureInitialized()
+
+        return try await db.read { database in
+            let records = try MemoryRecord
+                .filter(backendIds.contains(Column("backendId")))
+                .filter(Column("deleted") == false)
+                .order(Column("createdAt").desc)
+                .fetchAll(database)
+            return records.compactMap { $0.toServerMemory() }
+        }
+    }
+
     // MARK: - Bidirectional Sync Operations
 
     /// Sync a single ServerMemory to local storage (upsert)

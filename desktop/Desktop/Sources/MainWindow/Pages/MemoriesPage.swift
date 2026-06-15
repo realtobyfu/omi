@@ -1014,7 +1014,7 @@ struct MemoriesPage: View {
   // MARK: - Header
 
   private var header: some View {
-    HStack(spacing: 12) {
+    HStack(spacing: OmiSpace.sm) {
       // Search field
       HStack(spacing: 10) {
         if viewModel.isSearching || viewModel.isLoadingFiltered {
@@ -1108,8 +1108,16 @@ struct MemoriesPage: View {
       }
     }
     .padding(.horizontal, 28)
-    .padding(.top, 24)
+    .padding(.top, OmiSpace.lg)
     .padding(.bottom, 20)
+    .frame(maxWidth: .infinity)
+    // Search + filter + actions are the page's top chrome → glass bar.
+    // The memory list below stays on solid surfaces for legibility.
+    .omiGlass(.chrome, radius: 0)
+    .overlay(
+      Rectangle().fill(OmiColors.border.opacity(0.4)).frame(height: 1),
+      alignment: .bottom
+    )
     .alert("Delete All Memories?", isPresented: $viewModel.showingDeleteAllConfirmation) {
       Button("Cancel", role: .cancel) {}
       Button("Delete All", role: .destructive) {
@@ -2394,4 +2402,32 @@ struct EditMemorySheet: View {
     .frame(width: 400)
     .background(OmiColors.backgroundSecondary)
   }
+}
+
+// MARK: - Previews
+
+// Wide (~900pt) and narrow (~540pt), each in light AND dark. OmiColors resolve
+// via NSAppearance, which `.preferredColorScheme` drives — so each scheme gets
+// its own #Preview (two siblings in one container would fight over the window).
+@MainActor
+private func memoriesPagePreview(width: CGFloat) -> some View {
+  MemoriesPage(viewModel: MemoriesViewModel())
+    .frame(width: width, height: 640)
+    .background(OmiColors.backgroundPrimary)
+}
+
+#Preview("Memories — Wide · Light") {
+  memoriesPagePreview(width: 900).preferredColorScheme(.light)
+}
+
+#Preview("Memories — Wide · Dark") {
+  memoriesPagePreview(width: 900).preferredColorScheme(.dark)
+}
+
+#Preview("Memories — Narrow · Light") {
+  memoriesPagePreview(width: 540).preferredColorScheme(.light)
+}
+
+#Preview("Memories — Narrow · Dark") {
+  memoriesPagePreview(width: 540).preferredColorScheme(.dark)
 }

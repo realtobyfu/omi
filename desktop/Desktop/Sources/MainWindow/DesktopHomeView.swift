@@ -24,6 +24,7 @@ struct DesktopHomeView: View {
   }()
   @State private var isSidebarCollapsed: Bool = false
   @AppStorage("currentTierLevel") private var currentTierLevel = 0
+  @AppStorage(AppAppearance.storageKey) private var appearanceRaw = AppAppearance.system.rawValue
   @AppStorage("onboardingStep") private var onboardingStep = 0
   @AppStorage("onboardingJustCompleted") private var onboardingJustCompleted = false
 
@@ -36,6 +37,11 @@ struct DesktopHomeView: View {
   @State private var lastActivationRefresh = Date.distantPast
   // Dismiss state for the Neo "no desktop access" banner (resets each launch).
   @State private var neoDesktopBannerDismissed = false
+
+  /// Resolved appearance preference (Auto/Light/Dark) backed by `appearanceRaw`.
+  private var appearance: AppAppearance {
+    AppAppearance(rawValue: appearanceRaw) ?? .system
+  }
 
   // Pre-loaded hero logo to avoid NSImage init crashes during SwiftUI body evaluation
   private static let heroLogoImage: NSImage? = {
@@ -363,7 +369,7 @@ struct DesktopHomeView: View {
     }
     .background(OmiColors.backgroundPrimary)
     .frame(minWidth: 900, minHeight: 600)
-    .preferredColorScheme(.dark)
+    .preferredColorScheme(appearance.colorScheme)
     .tint(OmiColors.purplePrimary)
     .onAppear {
       log(
@@ -378,7 +384,7 @@ struct DesktopHomeView: View {
       DispatchQueue.main.async {
         for window in NSApp.windows {
           if window.title.lowercased().hasPrefix("omi") {
-            window.appearance = NSAppearance(named: .darkAqua)
+            window.appearance = appearance.nsAppearance
             window.minSize = NSSize(width: 900, height: 600)
             // Remove .minSize from hosting view's sizingOptions.
             // Search contentView itself + all descendants.
@@ -393,6 +399,13 @@ struct DesktopHomeView: View {
     .onChange(of: currentTierLevel) { _, _ in
       redirectIfPageHidden()
       reportAutomationState()
+    }
+    .onChange(of: appearanceRaw) { _, _ in
+      // Re-apply the window's NSAppearance live when the user changes the preference.
+      let resolved = appearance.nsAppearance
+      for window in NSApp.windows where window.title.lowercased().hasPrefix("omi") {
+        window.appearance = resolved
+      }
     }
     .onChange(of: selectedIndex) { _, _ in reportAutomationState() }
     .onChange(of: selectedSettingsSection) { _, _ in reportAutomationState() }
@@ -665,8 +678,11 @@ struct DesktopHomeView: View {
           selectedTabIndex: $selectedIndex
         )
         .id(selectedIndex)
-        .transition(.opacity.combined(with: .move(edge: .trailing)))
-        .animation(.easeInOut(duration: 0.2), value: selectedIndex)
+        // Cross-fade between pages. A directional slide-from-trailing reads
+        // oddly for sidebar navigation (you can move "up" or "down" the list),
+        // so a plain fade matches native macOS behavior (System Settings, Mail).
+        .transition(.opacity)
+        .animation(.easeInOut(duration: 0.18), value: selectedIndex)
         .clipShape(RoundedRectangle(cornerRadius: OmiChrome.windowRadius, style: .continuous))
       }
       .padding(14)
@@ -845,7 +861,7 @@ private struct NeoDesktopBanner: View {
     .padding(.horizontal, 18)
     .padding(.vertical, 10)
     .frame(maxWidth: .infinity)
-    .background(OmiColors.backgroundSecondary)
+    .omiGlass(.chrome, radius: 0)
     .overlay(
       Rectangle().fill(OmiColors.border.opacity(0.4)).frame(height: 1),
       alignment: .bottom

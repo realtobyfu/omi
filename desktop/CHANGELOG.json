@@ -2,7 +2,14 @@
   "unreleased": [
     "Fixed drag handle on Tasks page not appearing when hovering over a row",
     "Fixed drag-to-reorder on Tasks page not persisting when date filters are active",
-    "Fixed drag-to-reorder on Tasks page — dragged row now visually dims while in flight"
+    "Fixed drag-to-reorder on Tasks page \u2014 dragged row now visually dims while in flight",
+    "Made the floating bar respond noticeably faster (lighter screen capture, off-critical-path screenshot, quicker voice send)",
+    "Added Light/Dark/Auto appearance setting (Settings \u2192 General) and refreshed the Dashboard: category-tinted icons for Goals, cleaner progress bars, and a cross-fade between pages",
+    "Redesigned the Brain Map into a clearer 2D memory map: entities cluster into themed territories you can pan, zoom, filter, and search, and tapping one shows the memories behind it",
+    "Refreshed the app chrome with a translucent liquid-glass look that adapts to light and dark mode",
+    "Refreshed the Conversations list and detail headers with the new liquid-glass chrome",
+    "Refreshed the Tasks and Memories page headers with the new liquid-glass design",
+    "Extended the liquid-glass chrome to the Insights and Apps page toolbars and the Rewind timeline bar"
   ],
   "releases": [
     {

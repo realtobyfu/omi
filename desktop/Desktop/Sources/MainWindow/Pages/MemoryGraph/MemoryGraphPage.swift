@@ -1,187 +1,259 @@
-import SceneKit
+import AppKit
 import SwiftUI
+import simd
 
-// MARK: - Memory Graph Page
+// MARK: - Memory Graph Page (Brain Map)
+//
+// A 2D, interactive map of the user's knowledge graph. Optimized for seeing the *shape* of
+// what Omi knows — entities cluster into themed "territories", node size reflects how connected
+// an entity is — with tap-to-drill-into-memories as a direct secondary action. Replaces the
+// former 3D SceneKit visualization (which was unreadable and non-interactive).
 
 struct MemoryGraphPage: View {
   @StateObject private var viewModel = MemoryGraphViewModel()
   @Environment(\.dismiss) private var dismiss
+  @State private var searchText = ""
 
   var body: some View {
     ZStack {
-      // Full-bleed background + 3D scene
       OmiColors.backgroundSecondary.ignoresSafeArea()
 
       if !viewModel.isEmpty {
-        MemoryGraphSceneView(viewModel: viewModel)
-          .ignoresSafeArea()
+        BrainMapCanvasView(
+          snapshot: viewModel.snapshot,
+          visibleTypes: viewModel.visibleTypes,
+          selectedNodeId: $viewModel.selectedNodeId,
+          focusNodeId: viewModel.focusNodeId
+        )
+        .ignoresSafeArea()
       }
 
-      // Minimal floating controls — no boxes, no backgrounds
-      VStack {
-        HStack {
-          Button {
-            dismiss()
-          } label: {
-            Image(systemName: "xmark")
-              .scaledFont(size: 13, weight: .semibold)
-              .foregroundColor(.white.opacity(0.5))
-              .frame(width: 28, height: 28)
-          }
-          .buttonStyle(.plain)
+      controlsOverlay
+      legendOverlay
+      detailPanelOverlay
 
-          Spacer()
+      if viewModel.isLoading || (viewModel.isEmpty && !viewModel.isRebuilding) {
+        loadingOrEmpty
+      }
+    }
+    .task { await viewModel.prepareGraph() }
+  }
 
-          if viewModel.isRebuilding {
-            ProgressView()
-              .scaleEffect(0.6)
-              .tint(.white.opacity(0.5))
-          } else {
-            Button {
-              Task { await viewModel.rebuildGraph() }
-            } label: {
-              Image(systemName: "arrow.clockwise")
-                .scaledFont(size: 13)
-                .foregroundColor(.white.opacity(0.5))
-                .frame(width: 28, height: 28)
-            }
-            .buttonStyle(.plain)
-            .help("Rebuild graph")
-          }
-        }
-        .padding(.horizontal, 16)
-        .padding(.top, 12)
+  // MARK: - Overlays
+
+  private var controlsOverlay: some View {
+    VStack {
+      HStack(alignment: .top, spacing: 10) {
+        circleButton(systemName: "xmark") { dismiss() }
+          .help("Close")
 
         Spacer()
-      }
 
-      // Loading / empty state — centered spinner, no extra chrome
-      if viewModel.isLoading || (viewModel.isEmpty && !viewModel.isRebuilding) {
-        ProgressView()
-          .scaleEffect(1.2)
-          .tint(.white.opacity(0.4))
-      }
-    }
-    .task {
-      await viewModel.prepareGraph()
-    }
-  }
-}
-
-struct MemoryGraphInlineCard: View {
-  @StateObject private var viewModel = MemoryGraphViewModel()
-
-  var body: some View {
-    VStack(alignment: .leading, spacing: 12) {
-      HStack(alignment: .center, spacing: 12) {
-        Text("Brain Map")
-          .scaledFont(size: 15, weight: .semibold)
-          .foregroundColor(OmiColors.textPrimary)
+        if !viewModel.isEmpty {
+          searchField
+            .frame(maxWidth: 320)
+        }
 
         Spacer()
 
         if viewModel.isRebuilding {
-          ProgressView()
-            .scaleEffect(0.7)
-            .frame(width: 32, height: 32)
+          ProgressView().scaleEffect(0.6).tint(.white.opacity(0.6)).frame(width: 30, height: 30)
         } else {
-          Button {
+          circleButton(systemName: "arrow.clockwise") {
             Task { await viewModel.rebuildGraph() }
-          } label: {
-            Image(systemName: "arrow.clockwise")
-              .scaledFont(size: 12, weight: .medium)
-              .foregroundColor(OmiColors.textSecondary)
-              .frame(width: 32, height: 32)
-              .omiControlSurface(fill: OmiColors.backgroundRaised, radius: 12)
           }
-          .buttonStyle(.plain)
           .help("Rebuild brain map")
         }
-      }
-
-      ZStack {
-        OmiColors.backgroundSecondary
 
         if !viewModel.isEmpty {
-          MemoryGraphSceneView(viewModel: viewModel)
-        }
-
-        if viewModel.isLoading || (viewModel.isEmpty && !viewModel.isRebuilding) {
-          ProgressView()
-            .scaleEffect(1.1)
-            .tint(.white.opacity(0.45))
-        } else if viewModel.isEmpty {
-          VStack(spacing: 8) {
-            Image(systemName: "brain")
-              .scaledFont(size: 18)
-              .foregroundColor(OmiColors.textTertiary)
-            Text("Brain map will appear once enough linked memories are available.")
-              .scaledFont(size: 12.5)
-              .foregroundColor(OmiColors.textSecondary)
-              .multilineTextAlignment(.center)
-          }
-          .padding(18)
+          circleButton(systemName: "square.and.arrow.up") { viewModel.shareGraph() }
+            .help("Copy map to clipboard")
         }
       }
-      .frame(height: 350)
-      .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
+      .padding(.horizontal, 16)
+      .padding(.top, 12)
+
+      Spacer()
     }
-    .padding(16)
-    .omiPanel(
-      fill: OmiColors.backgroundSecondary, radius: 24, stroke: OmiColors.border.opacity(0.14),
-      shadowOpacity: 0.14, shadowRadius: 12, shadowY: 8
-    )
-    .task {
-      await viewModel.prepareGraph()
+  }
+
+  private var searchField: some View {
+    HStack(spacing: 8) {
+      Image(systemName: "magnifyingglass")
+        .scaledFont(size: 12)
+        .foregroundColor(OmiColors.textTertiary)
+      TextField("Find an entity…", text: $searchText)
+        .textFieldStyle(.plain)
+        .scaledFont(size: 13)
+        .foregroundColor(OmiColors.textPrimary)
+        .onSubmit { viewModel.focusSearch(query: searchText) }
+        .onChange(of: searchText) { _, newValue in
+          if newValue.isEmpty { viewModel.clearFocus() }
+        }
+      if !searchText.isEmpty {
+        Button {
+          searchText = ""
+          viewModel.clearFocus()
+        } label: {
+          Image(systemName: "xmark.circle.fill")
+            .scaledFont(size: 12)
+            .foregroundColor(OmiColors.textTertiary)
+        }
+        .buttonStyle(.plain)
+      }
     }
+    .padding(.horizontal, 12)
+    .padding(.vertical, 8)
+    .omiControlSurface(fill: OmiColors.backgroundRaised, radius: 12)
+  }
+
+  private var legendOverlay: some View {
+    VStack {
+      Spacer()
+      HStack {
+        if !viewModel.isEmpty {
+          HStack(spacing: 8) {
+            ForEach(KnowledgeGraphNodeType.allCases, id: \.self) { type in
+              legendChip(type)
+            }
+          }
+          .padding(8)
+          .omiPanel(
+            fill: OmiColors.backgroundSecondary.opacity(0.85), radius: 16,
+            stroke: OmiColors.border.opacity(0.12))
+        }
+        Spacer()
+      }
+      .padding(.horizontal, 16)
+      .padding(.bottom, 16)
+    }
+  }
+
+  private func legendChip(_ type: KnowledgeGraphNodeType) -> some View {
+    let isOn = viewModel.visibleTypes.contains(type)
+    let count = viewModel.typeCount(type)
+    return Button {
+      viewModel.toggleType(type)
+    } label: {
+      HStack(spacing: 6) {
+        Circle()
+          .fill(type.color)
+          .frame(width: 8, height: 8)
+        Text(type.displayName)
+          .scaledFont(size: 11, weight: .medium)
+          .foregroundColor(isOn ? OmiColors.textPrimary : OmiColors.textTertiary)
+        if count > 0 {
+          Text("\(count)")
+            .scaledFont(size: 10)
+            .foregroundColor(OmiColors.textTertiary)
+        }
+      }
+      .padding(.horizontal, 8)
+      .padding(.vertical, 5)
+      .background(isOn ? OmiColors.backgroundRaised : Color.clear)
+      .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+      .opacity(isOn ? 1 : 0.55)
+      .contentShape(Rectangle())
+    }
+    .buttonStyle(.plain)
+  }
+
+  @ViewBuilder
+  private var detailPanelOverlay: some View {
+    if let id = viewModel.selectedNodeId,
+      let node = viewModel.snapshot.nodes.first(where: { $0.id == id }) {
+      HStack(spacing: 0) {
+        Spacer()
+        EntityMemoriesPanel(
+          nodeId: node.id,
+          title: node.label,
+          subtitle: "\(node.nodeType.displayName) · \(node.memoryIds.count) linked",
+          accentColor: node.nodeType.color,
+          memoryIds: node.memoryIds,
+          onClose: { viewModel.selectedNodeId = nil }
+        )
+        .transition(.move(edge: .trailing))
+      }
+      .animation(.spring(response: 0.35, dampingFraction: 0.85), value: viewModel.selectedNodeId)
+    }
+  }
+
+  private var loadingOrEmpty: some View {
+    VStack(spacing: 12) {
+      if viewModel.isEmpty && !viewModel.isLoading {
+        Image(systemName: "brain")
+          .scaledFont(size: 28)
+          .foregroundColor(OmiColors.textTertiary)
+        Text("Your brain map will appear once Omi has enough linked memories.")
+          .scaledFont(size: 13)
+          .foregroundColor(OmiColors.textSecondary)
+          .multilineTextAlignment(.center)
+          .frame(maxWidth: 320)
+      } else {
+        ProgressView().scaleEffect(1.2).tint(.white.opacity(0.45))
+      }
+    }
+  }
+
+  private func circleButton(systemName: String, action: @escaping () -> Void) -> some View {
+    Button(action: action) {
+      Image(systemName: systemName)
+        .scaledFont(size: 13, weight: .semibold)
+        .foregroundColor(OmiColors.textSecondary)
+        .frame(width: 30, height: 30)
+        .omiControlSurface(fill: OmiColors.backgroundRaised, radius: 10)
+    }
+    .buttonStyle(.plain)
   }
 }
 
-// MARK: - SceneKit View
+// MARK: - Inline Teaser Card (entry point in the Memories list)
 
-struct MemoryGraphSceneView: NSViewRepresentable {
-  @ObservedObject var viewModel: MemoryGraphViewModel
+struct MemoryGraphInlineCard: View {
+  @State private var showFull = false
 
-  func makeNSView(context: Context) -> SCNView {
-    let scnView = SCNView()
-    scnView.scene = viewModel.scene
-    scnView.pointOfView = viewModel.cameraNode
-    scnView.allowsCameraControl = true
-    scnView.autoenablesDefaultLighting = false  // We set up our own lights
-    scnView.backgroundColor = NSColor(
-      red: 0x1A / 255.0, green: 0x1A / 255.0, blue: 0x1A / 255.0, alpha: 1.0)  // Match OmiColors.backgroundSecondary
-    scnView.antialiasingMode = .multisampling2X  // Lighter AA
-    scnView.preferredFramesPerSecond = 30  // Cap render rate
+  var body: some View {
+    Button {
+      showFull = true
+    } label: {
+      HStack(spacing: 14) {
+        ZStack {
+          RoundedRectangle(cornerRadius: 14, style: .continuous)
+            .fill(OmiColors.purplePrimary.opacity(0.16))
+            .frame(width: 48, height: 48)
+          Image(systemName: "brain")
+            .scaledFont(size: 22)
+            .foregroundColor(OmiColors.purplePrimary)
+        }
 
-    // Set up delegate for animation
-    scnView.delegate = context.coordinator
+        VStack(alignment: .leading, spacing: 3) {
+          Text("Brain Map")
+            .scaledFont(size: 15, weight: .semibold)
+            .foregroundColor(OmiColors.textPrimary)
+          Text("Explore the shape of your memories — themes, people, and how they connect.")
+            .scaledFont(size: 12.5)
+            .foregroundColor(OmiColors.textSecondary)
+            .lineLimit(2)
+            .multilineTextAlignment(.leading)
+        }
 
-    return scnView
-  }
+        Spacer(minLength: 8)
 
-  func updateNSView(_ nsView: SCNView, context: Context) {
-    // Update scene if needed
-  }
-
-  func makeCoordinator() -> Coordinator {
-    Coordinator(viewModel: viewModel)
-  }
-
-  class Coordinator: NSObject, SCNSceneRendererDelegate {
-    let viewModel: MemoryGraphViewModel
-    private var lastUpdateTime: TimeInterval = 0
-
-    init(viewModel: MemoryGraphViewModel) {
-      self.viewModel = viewModel
-    }
-
-    func renderer(_ renderer: any SCNSceneRenderer, updateAtTime time: TimeInterval) {
-      // Throttle to ~30fps for physics updates
-      guard time - lastUpdateTime > 0.033 else { return }
-      lastUpdateTime = time
-      Task { @MainActor in
-        viewModel.updateSimulation()
+        Image(systemName: "arrow.up.right")
+          .scaledFont(size: 13, weight: .semibold)
+          .foregroundColor(OmiColors.textTertiary)
       }
+      .padding(16)
+      .frame(maxWidth: .infinity, alignment: .leading)
+      .omiPanel(
+        fill: OmiColors.backgroundSecondary, radius: 20, stroke: OmiColors.border.opacity(0.14),
+        shadowOpacity: 0.12, shadowRadius: 10, shadowY: 6)
+      .contentShape(Rectangle())
+    }
+    .buttonStyle(.plain)
+    .sheet(isPresented: $showFull) {
+      MemoryGraphPage()
+        .frame(minWidth: 900, idealWidth: 1100, minHeight: 640, idealHeight: 780)
     }
   }
 }
@@ -189,57 +261,48 @@ struct MemoryGraphSceneView: NSViewRepresentable {
 // MARK: - View Model
 
 @MainActor
-class MemoryGraphViewModel: ObservableObject {
+final class MemoryGraphViewModel: ObservableObject {
   @Published var isLoading = false
   @Published var isRebuilding = false
   @Published var isEmpty = true
+  @Published var snapshot = BrainMapSnapshot.empty
   @Published var selectedNodeId: String?
+  @Published var focusNodeId: String?
+  @Published var visibleTypes: Set<KnowledgeGraphNodeType> = Set(KnowledgeGraphNodeType.allCases)
 
-  let scene = SCNScene()
-  let cameraNode = SCNNode()
+  private var typeCounts: [KnowledgeGraphNodeType: Int] = [:]
 
-  private var simulation = ForceDirectedSimulation()
-  private var nodeSceneNodes: [String: SCNNode] = [:]
-  private var edgeSceneNodes: [String: SCNNode] = [:]
-  private var isAnimating = true
+  func typeCount(_ type: KnowledgeGraphNodeType) -> Int { typeCounts[type] ?? 0 }
 
-  init() {
-    setupCamera()
-    setupLighting()
+  func toggleType(_ type: KnowledgeGraphNodeType) {
+    if visibleTypes.contains(type) {
+      visibleTypes.remove(type)
+    } else {
+      visibleTypes.insert(type)
+    }
   }
 
-  private func setupCamera() {
-    let camera = SCNCamera()
-    camera.zNear = 1
-    camera.zFar = 20000
-    camera.fieldOfView = 60
-    cameraNode.camera = camera
-    cameraNode.position = SCNVector3(0, 0, 2000)  // Initial default, auto-adjusted after layout
-    scene.rootNode.addChildNode(cameraNode)
+  // MARK: - Search focus
+
+  func focusSearch(query: String) {
+    let q = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+    guard !q.isEmpty else { return }
+    let match =
+      snapshot.nodes.first { $0.label.lowercased() == q }
+      ?? snapshot.nodes.first { $0.label.lowercased().contains(q) }
+      ?? snapshot.nodes.first { node in node.aliases.contains { $0.lowercased().contains(q) } }
+    guard let match else { return }
+    selectedNodeId = match.id
+    // Reassign to retrigger focus even if the same node is searched twice.
+    focusNodeId = nil
+    DispatchQueue.main.async { self.focusNodeId = match.id }
   }
 
-  private func setupLighting() {
-    // Ambient light
-    let ambientLight = SCNLight()
-    ambientLight.type = .ambient
-    ambientLight.intensity = 500
-    ambientLight.color = NSColor.white
-    let ambientNode = SCNNode()
-    ambientNode.light = ambientLight
-    scene.rootNode.addChildNode(ambientNode)
-
-    // Directional light
-    let directionalLight = SCNLight()
-    directionalLight.type = .directional
-    directionalLight.intensity = 800
-    let directionalNode = SCNNode()
-    directionalNode.light = directionalLight
-    directionalNode.position = SCNVector3(0, 1000, 1000)
-    directionalNode.look(at: SCNVector3(0, 0, 0))
-    scene.rootNode.addChildNode(directionalNode)
+  func clearFocus() {
+    focusNodeId = nil
   }
 
-  // MARK: - Load Graph
+  // MARK: - Load
 
   func prepareGraph() async {
     await loadGraph()
@@ -259,58 +322,61 @@ class MemoryGraphViewModel: ObservableObject {
 
     do {
       let response = try await fetchGraph()
-
-      log("Knowledge graph: \(response.nodes.count) nodes, \(response.edges.count) edges")
+      log("Brain map: \(response.nodes.count) nodes, \(response.edges.count) edges")
       isEmpty = response.nodes.isEmpty
-
       guard !isEmpty else { return }
 
-      // Populate simulation with user node at center
-      let userName = AuthService.shared.displayName.isEmpty ? nil : AuthService.shared.givenName
-      log("User name for center node: \(userName ?? "nil")")
-      simulation.populate(graphResponse: response, userNodeLabel: userName)
-      log(
-        "Simulation populated: \(simulation.nodes.count) nodes (including user), \(simulation.edges.count) edges"
-      )
-
-      // Run initial layout off main thread for responsiveness
-      await Task.detached(priority: .userInitiated) { [simulation] in
-        simulation.runSync(ticks: 800)
+      let built = await Task.detached(priority: .userInitiated) {
+        MemoryGraphViewModel.buildSnapshot(from: response)
       }.value
 
-      // Create scene nodes
-      createSceneNodes()
-
-      // Brief animation to settle, then stop
-      isAnimating = true
-      Task {
-        try? await Task.sleep(nanoseconds: 3_000_000_000)  // 3s of live physics
-        await MainActor.run { isAnimating = false }
-      }
+      snapshot = built.snapshot
+      typeCounts = built.typeCounts
     } catch {
-      log("Failed to load knowledge graph: \(error.localizedDescription)")
+      log("Failed to load brain map: \(error.localizedDescription)")
+    }
+  }
+
+  /// Reload from the local graph cache and rebuild the snapshot. Used during onboarding /
+  /// file indexing, where the graph "grows" as Omi learns — each call re-lays-out the latest cache.
+  func addGraphFromStorage() async {
+    let response = await KnowledgeGraphStorage.shared.loadGraph()
+    isEmpty = response.nodes.isEmpty
+    guard !isEmpty else { return }
+    let built = await Task.detached(priority: .userInitiated) {
+      MemoryGraphViewModel.buildSnapshot(from: response)
+    }.value
+    snapshot = built.snapshot
+    typeCounts = built.typeCounts
+  }
+
+  func rebuildGraph() async {
+    isRebuilding = true
+    defer { isRebuilding = false }
+    do {
+      _ = try await APIClient.shared.rebuildKnowledgeGraph()
+      try await Task.sleep(nanoseconds: 2_000_000_000)
+      await loadGraph()
+    } catch {
+      log("Failed to rebuild brain map: \(error.localizedDescription)")
     }
   }
 
   private func fetchGraph() async throws -> KnowledgeGraphResponse {
     var response = await KnowledgeGraphStorage.shared.loadGraph()
-    if !response.nodes.isEmpty {
-      return response
-    }
+    if !response.nodes.isEmpty { return response }
 
     for attempt in 0..<4 {
       if AuthState.shared.isRestoringAuth {
         try? await Task.sleep(nanoseconds: 500_000_000)
         continue
       }
-
       do {
         return try await APIClient.shared.getKnowledgeGraph()
       } catch {
         if case AuthError.notSignedIn = error,
           AuthState.shared.isSignedIn || AuthState.shared.isRestoringAuth,
-          attempt < 3
-        {
+          attempt < 3 {
           try? await Task.sleep(nanoseconds: 1_000_000_000)
           continue
         }
@@ -322,385 +388,124 @@ class MemoryGraphViewModel: ObservableObject {
     return response
   }
 
-  // MARK: - Rebuild Graph
-
-  func rebuildGraph() async {
-    isRebuilding = true
-    defer { isRebuilding = false }
-
-    do {
-      _ = try await APIClient.shared.rebuildKnowledgeGraph()
-
-      // Wait a bit for the backend to process
-      try await Task.sleep(nanoseconds: 2_000_000_000)
-
-      // Reload the graph
-      await loadGraph()
-    } catch {
-      log("Failed to rebuild knowledge graph: \(error.localizedDescription)")
-    }
-  }
-
-  // MARK: - Incremental Graph Update
-
-  /// Add new graph data from storage incrementally (used during onboarding)
-  func addGraphFromStorage() async {
-    let response = await KnowledgeGraphStorage.shared.loadGraph()
-    guard !response.nodes.isEmpty else { return }
-    isEmpty = false
-
-    let userName = AuthService.shared.displayName.isEmpty ? nil : AuthService.shared.givenName
-    simulation.addNodesAndEdges(graphResponse: response, userNodeLabel: userName)
-
-    // Run a burst of physics to integrate new nodes
-    await Task.detached(priority: .userInitiated) { [simulation] in
-      simulation.runSync(ticks: 200)
-    }.value
-
-    // Create scene nodes for new entries, animate them in
-    addNewSceneNodes()
-    autoFitCamera(animated: true)
-
-    // Re-enable animation for settling
-    isAnimating = true
-    Task {
-      try? await Task.sleep(nanoseconds: 3_000_000_000)
-      await MainActor.run { isAnimating = false }
-    }
-  }
-
-  /// Create scene nodes only for simulation nodes/edges not yet in the scene
-  private func addNewSceneNodes() {
-    let billboardConstraint = SCNBillboardConstraint()
-    billboardConstraint.freeAxes = [.X, .Y]
-
-    // Add new edges
-    for edge in simulation.edges {
-      guard edgeSceneNodes[edge.id] == nil else { continue }
-      guard let source = simulation.nodeMap[edge.sourceId],
-        let target = simulation.nodeMap[edge.targetId]
-      else { continue }
-
-      let edgeColor = blendColors(source.nodeType.nsColor, target.nodeType.nsColor, alpha: 0.25)
-      let edgeMaterial = SCNMaterial()
-      edgeMaterial.diffuse.contents = edgeColor
-      edgeMaterial.emission.contents = edgeColor.withAlphaComponent(0.15)
-      edgeMaterial.lightingModel = .constant
-
-      let edgeNode = createEdgeNode(
-        from: source.position, to: target.position, material: edgeMaterial)
-      edgeNode.name = edge.id
-      edgeNode.opacity = 0
-      scene.rootNode.addChildNode(edgeNode)
-      edgeSceneNodes[edge.id] = edgeNode
-
-      // Fade in
-      SCNTransaction.begin()
-      SCNTransaction.animationDuration = 0.5
-      edgeNode.opacity = 1
-      SCNTransaction.commit()
-    }
-
-    // Add new node spheres
-    for node in simulation.nodes {
-      guard nodeSceneNodes[node.id] == nil else { continue }
-
-      let radius = nodeRadius(for: node)
-      let containerNode = SCNNode()
-      containerNode.position = SCNVector3(node.position)
-      containerNode.name = node.id
-      containerNode.scale = SCNVector3(0.01, 0.01, 0.01)  // Start tiny for scale-in
-
-      // Core sphere
-      let sphere = SCNSphere(radius: radius)
-      sphere.segmentCount = node.isFixed ? 24 : 16
-      let mat = SCNMaterial()
-      if node.isFixed {
-        mat.diffuse.contents = NSColor.white
-        mat.emission.contents = NSColor.white.withAlphaComponent(0.8)
-      } else {
-        mat.diffuse.contents = node.nodeType.nsColor
-        mat.emission.contents = node.nodeType.nsColor.withAlphaComponent(0.5)
-      }
-      mat.lightingModel = .constant
-      sphere.materials = [mat]
-      let sphereNode = SCNNode(geometry: sphere)
-      containerNode.addChildNode(sphereNode)
-
-      // Glow halo
-      let glowRadius = radius * 2.5
-      let glowSphere = SCNSphere(radius: glowRadius)
-      glowSphere.segmentCount = 48
-      let glowMat = SCNMaterial()
-      let glowColor = node.isFixed ? NSColor.white : node.nodeType.nsColor
-      glowMat.diffuse.contents = glowColor.withAlphaComponent(0.03)
-      glowMat.emission.contents = glowColor.withAlphaComponent(0.025)
-      glowMat.lightingModel = .constant
-      glowMat.isDoubleSided = true
-      glowMat.blendMode = .add
-      glowSphere.materials = [glowMat]
-      let glowNode = SCNNode(geometry: glowSphere)
-      containerNode.addChildNode(glowNode)
-
-      // Text label
-      let labelNode = createLabelNode(text: node.label, nodeRadius: radius, isFixed: node.isFixed)
-      labelNode.constraints = [billboardConstraint]
-      containerNode.addChildNode(labelNode)
-
-      scene.rootNode.addChildNode(containerNode)
-      nodeSceneNodes[node.id] = containerNode
-
-      // Scale in from 0 with animation
-      SCNTransaction.begin()
-      SCNTransaction.animationDuration = 0.5
-      containerNode.scale = SCNVector3(1, 1, 1)
-      SCNTransaction.commit()
-    }
-  }
-
-  // MARK: - Scene Nodes
-
-  /// Compute node radius based on connection count (more connections = bigger)
-  private func nodeRadius(for node: GraphNode3D) -> CGFloat {
-    if node.isFixed { return 35 }  // User node is largest
-    let base: CGFloat = 14
-    let connectionBonus = CGFloat(min(node.connectionCount, 10)) * 2.5
-    return base + connectionBonus
-  }
-
-  private func createSceneNodes() {
-    // Clear existing nodes
-    for (_, node) in nodeSceneNodes { node.removeFromParentNode() }
-    for (_, node) in edgeSceneNodes { node.removeFromParentNode() }
-    nodeSceneNodes.removeAll()
-    edgeSceneNodes.removeAll()
-
-    // Billboard constraint for labels (always face camera)
-    let billboardConstraint = SCNBillboardConstraint()
-    billboardConstraint.freeAxes = [.X, .Y]
-
-    // Create edges first (behind nodes)
-    for edge in simulation.edges {
-      guard let source = simulation.nodeMap[edge.sourceId],
-        let target = simulation.nodeMap[edge.targetId]
-      else { continue }
-
-      let edgeColor = blendColors(source.nodeType.nsColor, target.nodeType.nsColor, alpha: 0.25)
-      let edgeMaterial = SCNMaterial()
-      edgeMaterial.diffuse.contents = edgeColor
-      edgeMaterial.emission.contents = edgeColor.withAlphaComponent(0.15)
-      edgeMaterial.lightingModel = .constant
-
-      let edgeNode = createEdgeNode(
-        from: source.position, to: target.position, material: edgeMaterial)
-      edgeNode.name = edge.id
-      scene.rootNode.addChildNode(edgeNode)
-      edgeSceneNodes[edge.id] = edgeNode
-    }
-
-    // Create node spheres with labels and glow halos
-    for node in simulation.nodes {
-      let radius = nodeRadius(for: node)
-      let containerNode = SCNNode()
-      containerNode.position = SCNVector3(node.position)
-      containerNode.name = node.id
-
-      // Core sphere
-      let sphere = SCNSphere(radius: radius)
-      sphere.segmentCount = node.isFixed ? 24 : 16
-      let mat = SCNMaterial()
-      if node.isFixed {
-        mat.diffuse.contents = NSColor.white
-        mat.emission.contents = NSColor.white.withAlphaComponent(0.8)
-      } else {
-        mat.diffuse.contents = node.nodeType.nsColor
-        mat.emission.contents = node.nodeType.nsColor.withAlphaComponent(0.5)
-      }
-      mat.lightingModel = .constant
-      sphere.materials = [mat]
-      let sphereNode = SCNNode(geometry: sphere)
-      containerNode.addChildNode(sphereNode)
-
-      // Glow halo (larger semi-transparent sphere around node)
-      let glowRadius = radius * 2.5
-      let glowSphere = SCNSphere(radius: glowRadius)
-      glowSphere.segmentCount = 48
-      let glowMat = SCNMaterial()
-      let glowColor = node.isFixed ? NSColor.white : node.nodeType.nsColor
-      glowMat.diffuse.contents = glowColor.withAlphaComponent(0.03)
-      glowMat.emission.contents = glowColor.withAlphaComponent(0.025)
-      glowMat.lightingModel = .constant
-      glowMat.isDoubleSided = true
-      glowMat.blendMode = .add
-      glowSphere.materials = [glowMat]
-      let glowNode = SCNNode(geometry: glowSphere)
-      containerNode.addChildNode(glowNode)
-
-      // Text label (billboard — always faces camera)
-      let labelNode = createLabelNode(text: node.label, nodeRadius: radius, isFixed: node.isFixed)
-      labelNode.constraints = [billboardConstraint]
-      containerNode.addChildNode(labelNode)
-
-      scene.rootNode.addChildNode(containerNode)
-      nodeSceneNodes[node.id] = containerNode
-    }
-
-    // Auto-fit camera to graph bounds
-    autoFitCamera()
-  }
-
-  /// Create a text label below a node
-  private func createLabelNode(text: String, nodeRadius: CGFloat, isFixed: Bool) -> SCNNode {
-    let truncated = text.count > 18 ? String(text.prefix(16)) + "..." : text
-    let fontSize: CGFloat = isFixed ? 22 : 16
-    let scnText = SCNText(string: truncated, extrusionDepth: 0.5)
-    scnText.font = NSFont.systemFont(ofSize: fontSize, weight: isFixed ? .bold : .medium)
-    scnText.flatness = 0.3
-    scnText.alignmentMode = CATextLayerAlignmentMode.center.rawValue
-
-    let textMat = SCNMaterial()
-    textMat.diffuse.contents = NSColor.white
-    textMat.emission.contents = NSColor.white.withAlphaComponent(0.9)
-    textMat.lightingModel = .constant
-    scnText.materials = [textMat]
-
-    let textNode = SCNNode(geometry: scnText)
-
-    // Center the text horizontally
-    let (min, max) = scnText.boundingBox
-    let textWidth = CGFloat(max.x - min.x)
-    let textHeight = CGFloat(max.y - min.y)
-    textNode.position = SCNVector3(
-      -textWidth / 2,
-      -(nodeRadius + textHeight + 12),
-      0
-    )
-
-    // Scale text down to world-appropriate size
-    let scale: Float = isFixed ? 1.2 : 0.9
-    textNode.scale = SCNVector3(scale, scale, scale)
-
-    return textNode
-  }
-
-  /// Blend two NSColors
-  private func blendColors(_ a: NSColor, _ b: NSColor, alpha: CGFloat) -> NSColor {
-    let aRGB = a.usingColorSpace(.sRGB) ?? a
-    let bRGB = b.usingColorSpace(.sRGB) ?? b
-    return NSColor(
-      red: (aRGB.redComponent + bRGB.redComponent) / 2,
-      green: (aRGB.greenComponent + bRGB.greenComponent) / 2,
-      blue: (aRGB.blueComponent + bRGB.blueComponent) / 2,
-      alpha: alpha
-    )
-  }
-
-  /// Auto-fit camera distance to contain all nodes
-  private func autoFitCamera(animated: Bool = false) {
-    guard !simulation.nodes.isEmpty else { return }
-
-    var maxDist: Float = 0
-    for node in simulation.nodes {
-      let dist = simd_length(node.position)
-      if dist > maxDist { maxDist = dist }
-    }
-
-    // Camera needs to be far enough to see the outermost node
-    // Account for field of view (60deg) — distance = maxDist / tan(fov/2) + padding
-    let fovRadians: Float = 60.0 * Float.pi / 180.0
-    let minDistance = maxDist / tan(fovRadians / 2) * 1.3  // 30% padding
-    let cameraZ = max(minDistance, 1200)  // minimum distance for very small graphs
-
-    if animated {
-      SCNTransaction.begin()
-      SCNTransaction.animationDuration = 0.8
-      cameraNode.position = SCNVector3(0, 0, cameraZ)
-      SCNTransaction.commit()
-    } else {
-      cameraNode.position = SCNVector3(0, 0, cameraZ)
-    }
-  }
-
-  private func createEdgeNode(from: SIMD3<Float>, to: SIMD3<Float>, material: SCNMaterial)
-    -> SCNNode
-  {
-    let fromVec = SCNVector3(from)
-    let toVec = SCNVector3(to)
-
-    let distance = sqrt(
-      pow(toVec.x - fromVec.x, 2) + pow(toVec.y - fromVec.y, 2) + pow(toVec.z - fromVec.z, 2)
-    )
-
-    let cylinder = SCNCylinder(radius: 0.8, height: CGFloat(distance))
-    cylinder.radialSegmentCount = 6
-    cylinder.materials = [material]
-
-    let node = SCNNode(geometry: cylinder)
-    node.position = SCNVector3(
-      (fromVec.x + toVec.x) / 2,
-      (fromVec.y + toVec.y) / 2,
-      (fromVec.z + toVec.z) / 2
-    )
-    node.look(at: toVec, up: SCNVector3(0, 1, 0), localFront: SCNVector3(0, 1, 0))
-
-    return node
-  }
-
-  // MARK: - Animation
-
-  func updateSimulation() {
-    guard isAnimating, !simulation.isStable else { return }
-
-    simulation.tick()
-
-    // Batch all position updates without animation
-    SCNTransaction.begin()
-    SCNTransaction.disableActions = true
-
-    for node in simulation.nodes {
-      nodeSceneNodes[node.id]?.position = SCNVector3(node.position)
-    }
-
-    for edge in simulation.edges {
-      guard let source = simulation.nodeMap[edge.sourceId],
-        let target = simulation.nodeMap[edge.targetId],
-        let edgeNode = edgeSceneNodes[edge.id]
-      else { continue }
-      updateEdgeNode(edgeNode, from: source.position, to: target.position)
-    }
-
-    SCNTransaction.commit()
-  }
-
-  private func updateEdgeNode(_ node: SCNNode, from: SIMD3<Float>, to: SIMD3<Float>) {
-    let fromVec = SCNVector3(from)
-    let toVec = SCNVector3(to)
-
-    let dx = toVec.x - fromVec.x
-    let dy = toVec.y - fromVec.y
-    let dz = toVec.z - fromVec.z
-    let distance = sqrt(dx * dx + dy * dy + dz * dz)
-
-    if let cylinder = node.geometry as? SCNCylinder {
-      cylinder.height = CGFloat(distance)
-    }
-    node.position = SCNVector3(
-      (fromVec.x + toVec.x) / 2,
-      (fromVec.y + toVec.y) / 2,
-      (fromVec.z + toVec.z) / 2
-    )
-    node.look(at: toVec, up: SCNVector3(0, 1, 0), localFront: SCNVector3(0, 1, 0))
-  }
-
   // MARK: - Share
 
   func shareGraph() {
-    // TODO: Implement screenshot and share
-    log("Share graph - not yet implemented")
+    if #available(macOS 13.0, *) {
+      let view = BrainMapStaticImage(
+        snapshot: snapshot, visibleTypes: visibleTypes, size: CGSize(width: 1600, height: 1000))
+      let renderer = ImageRenderer(content: view)
+      renderer.scale = 2
+      if let image = renderer.nsImage {
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.writeObjects([image])
+        log("Brain map copied to clipboard")
+      }
+    } else {
+      log("Brain map share requires macOS 13+")
+    }
+  }
+
+  // MARK: - Snapshot building (off-main, pure)
+
+  private struct BuildResult {
+    let snapshot: BrainMapSnapshot
+    let typeCounts: [KnowledgeGraphNodeType: Int]
+  }
+
+  private nonisolated static func nodeRadius(connectionCount: Int) -> CGFloat {
+    6 + CGFloat(min(connectionCount, 12)) * 1.6
+  }
+
+  private nonisolated static func buildSnapshot(from response: KnowledgeGraphResponse)
+    -> BuildResult {
+    // Derive themes.
+    let nodeIds = response.nodes.map(\.id)
+    let edgePairs = response.edges.map { ($0.sourceId, $0.targetId) }
+    let clusters = GraphClusters.derive(nodeIds: nodeIds, edges: edgePairs)
+
+    // Lay out in 2D.
+    let layout = ForceDirectedLayout2D()
+    layout.populate(graphResponse: response, clusters: clusters)
+    layout.runSync(ticks: 600)
+
+    // Render nodes.
+    var typeCounts: [KnowledgeGraphNodeType: Int] = [:]
+    var snapNodes: [BrainMapSnapshot.Node] = []
+    for node in layout.nodes {
+      typeCounts[node.nodeType, default: 0] += 1
+      snapNodes.append(
+        BrainMapSnapshot.Node(
+          id: node.id,
+          label: node.label,
+          aliases: node.aliases,
+          nodeType: node.nodeType,
+          clusterId: node.clusterId,
+          position: CGPoint(x: CGFloat(node.position.x), y: CGFloat(node.position.y)),
+          radius: nodeRadius(connectionCount: node.connectionCount),
+          memoryIds: node.memoryIds
+        ))
+    }
+
+    // Render edges.
+    var snapEdges: [BrainMapSnapshot.Edge] = []
+    for edge in layout.edges {
+      guard let s = layout.nodeMap[edge.sourceId], let t = layout.nodeMap[edge.targetId] else {
+        continue
+      }
+      snapEdges.append(
+        BrainMapSnapshot.Edge(
+          sourceId: edge.sourceId,
+          targetId: edge.targetId,
+          from: CGPoint(x: CGFloat(s.position.x), y: CGFloat(s.position.y)),
+          to: CGPoint(x: CGFloat(t.position.x), y: CGFloat(t.position.y)),
+          sourceType: s.nodeType,
+          targetType: t.nodeType
+        ))
+    }
+
+    // Cluster territory blobs (only for clusters of 3+ members).
+    var blobs: [BrainMapSnapshot.ClusterBlob] = []
+    for cluster in clusters.clusters where cluster.size >= 3 {
+      let members = cluster.memberIds.compactMap { layout.nodeMap[$0] }
+      guard members.count >= 3 else { continue }
+      var centroid = SIMD2<Float>.zero
+      for m in members { centroid += m.position }
+      centroid /= Float(members.count)
+      var maxDist: Float = 0
+      var topNode = members[0]
+      for m in members {
+        maxDist = max(maxDist, simd_distance(m.position, centroid))
+        if m.connectionCount > topNode.connectionCount { topNode = m }
+      }
+      blobs.append(
+        BrainMapSnapshot.ClusterBlob(
+          id: cluster.id,
+          center: CGPoint(x: CGFloat(centroid.x), y: CGFloat(centroid.y)),
+          radius: CGFloat(maxDist) + 55,
+          label: topNode.label
+        ))
+    }
+
+    // World bounds (expanded for node radius + labels).
+    var bounds = CGRect.zero
+    if let b = layout.bounds() {
+      let pad: CGFloat = 70
+      bounds = CGRect(
+        x: CGFloat(b.min.x) - pad,
+        y: CGFloat(b.min.y) - pad,
+        width: CGFloat(b.max.x - b.min.x) + pad * 2,
+        height: CGFloat(b.max.y - b.min.y) + pad * 2
+      )
+    }
+
+    let snapshot = BrainMapSnapshot(
+      nodes: snapNodes, edges: snapEdges, clusters: blobs, worldBounds: bounds)
+    return BuildResult(snapshot: snapshot, typeCounts: typeCounts)
   }
 }
 
-// MARK: - Extensions
+// MARK: - Node Type Presentation
 
 extension KnowledgeGraphNodeType: CaseIterable {
   static var allCases: [KnowledgeGraphNodeType] {
@@ -709,38 +514,22 @@ extension KnowledgeGraphNodeType: CaseIterable {
 
   var displayName: String {
     switch self {
-    case .person: return "Person"
-    case .place: return "Place"
-    case .organization: return "Organization"
-    case .thing: return "Thing"
-    case .concept: return "Concept"
+    case .person: return "People"
+    case .place: return "Places"
+    case .organization: return "Orgs"
+    case .thing: return "Things"
+    case .concept: return "Concepts"
     }
   }
 
   var color: Color {
     switch self {
     case .person: return .cyan
-    case .place: return Color(red: 0, green: 1, blue: 0.62)  // Mint
+    case .place: return Color(red: 0, green: 1, blue: 0.62)  // mint
     case .organization: return .orange
     case .thing: return .purple
     case .concept: return .blue
     }
-  }
-
-  var nsColor: NSColor {
-    switch self {
-    case .person: return .cyan
-    case .place: return NSColor(red: 0, green: 1, blue: 0.62, alpha: 1)
-    case .organization: return .orange
-    case .thing: return .purple
-    case .concept: return .systemBlue
-    }
-  }
-}
-
-extension SCNVector3 {
-  init(_ simd: SIMD3<Float>) {
-    self.init(x: CGFloat(simd.x), y: CGFloat(simd.y), z: CGFloat(simd.z))
   }
 }
 
@@ -748,5 +537,5 @@ extension SCNVector3 {
 
 #Preview {
   MemoryGraphPage()
-    .frame(width: 800, height: 600)
+    .frame(width: 900, height: 640)
 }

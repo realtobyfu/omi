@@ -79,10 +79,11 @@ struct ScoreWidget: View {
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .padding(22)
+            .padding(OmiSpace.lg)
         }
         .frame(minHeight: 200)
-        .omiPanel(fill: OmiColors.backgroundSecondary)
+        // Widget card floats on the dashboard canvas → glass panel chrome.
+        .omiGlass(.panel)
     }
 }
 
@@ -163,8 +164,9 @@ struct DailyScoreWidget: View {
                     .foregroundColor(OmiColors.textTertiary)
             }
         }
-        .padding(22)
-        .omiPanel(fill: OmiColors.backgroundSecondary)
+        .padding(OmiSpace.lg)
+        // Widget card floats on the dashboard canvas → glass panel chrome.
+        .omiGlass(.panel)
     }
 }
 

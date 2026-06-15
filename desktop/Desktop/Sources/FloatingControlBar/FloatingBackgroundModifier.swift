@@ -1,26 +1,7 @@
 import SwiftUI
 
-/// NSVisualEffectView wrapper for dark blur background.
-struct VisualEffectView: NSViewRepresentable {
-    var material: NSVisualEffectView.Material
-    var blendingMode: NSVisualEffectView.BlendingMode
-    var alphaValue: CGFloat
-
-    func makeNSView(context: Context) -> NSVisualEffectView {
-        let view = NSVisualEffectView()
-        view.material = material
-        view.blendingMode = blendingMode
-        view.state = .active
-        view.alphaValue = alphaValue
-        return view
-    }
-
-    func updateNSView(_ nsView: NSVisualEffectView, context: Context) {
-        nsView.material = material
-        nsView.blendingMode = blendingMode
-        nsView.alphaValue = alphaValue
-    }
-}
+// `VisualEffectView` now lives in `Theme/OmiGlass.swift` (shared glass material,
+// same SPM module). The floating bar keeps its bespoke dark composition below.
 
 /// Background modifier using NSVisualEffectView with dark blur or solid background.
 struct FloatingBackgroundModifier: ViewModifier {

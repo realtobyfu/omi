@@ -525,7 +525,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         if window.title.hasPrefix("Omi") {
           foundOmiWindow = true
           window.makeKeyAndOrderFront(nil)
-          window.appearance = NSAppearance(named: .darkAqua)
+          window.appearance = AppAppearance.current.nsAppearance
           // Ensure fullscreen always creates a dedicated Space
           window.collectionBehavior.insert(.fullScreenPrimary)
           log("AppDelegate: Main window shown on launch")
@@ -934,7 +934,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
       let isMenuBarPopover = window.title.hasPrefix("Item-")
       if isRealAppWindow && !isMenuBarPopover {
         window.makeKeyAndOrderFront(nil)
-        window.appearance = NSAppearance(named: .darkAqua)
+        window.appearance = AppAppearance.current.nsAppearance
         return true
       }
     }

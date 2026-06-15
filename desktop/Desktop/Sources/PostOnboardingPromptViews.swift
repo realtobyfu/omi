@@ -22,10 +22,7 @@ struct TryAskingPopupView: View {
         }
         .frame(width: popupWidth, height: popupHeight)
         .padding(26)
-        .background(
-          RoundedRectangle(cornerRadius: 28, style: .continuous)
-            .fill(OmiColors.backgroundSecondary.opacity(0.98))
-        )
+        .omiGlass(.popover, radius: 28)
         .overlay(
           RoundedRectangle(cornerRadius: 28, style: .continuous)
             .stroke(calloutAmber.opacity(0.18), lineWidth: 1)
@@ -135,8 +132,8 @@ struct PromptSuggestionBanner: View {
 
   private let calloutAmber = Color(hex: 0xE3BF63)
   private let bannerSurface = OmiColors.backgroundSecondary
-  private let bannerSurfaceShadow = Color(hex: 0x22201C)
-  private let bannerStroke = Color(hex: 0x4E4535)
+  private let bannerSurfaceShadow = Color.omiDynamic(light: 0xF3EFE3, dark: 0x22201C)
+  private let bannerStroke = Color.omiDynamic(light: 0xE6D9B6, dark: 0x4E4535)
   private let bannerPrimaryText = OmiColors.textPrimary
   private let bannerSecondaryText = OmiColors.textSecondary
   private let bannerChipFill = OmiColors.backgroundTertiary
@@ -168,9 +165,9 @@ struct PromptSuggestionBanner: View {
     VStack(alignment: .leading, spacing: 14) {
       Button(action: onOpen) {
         VStack(alignment: .leading, spacing: 12) {
-          Text("Next step -> Ask omi")
-            .font(.system(size: 20, weight: .semibold, design: .serif))
-            .foregroundColor(bannerPrimaryText)
+          Text("Next step → Ask omi")
+            .font(.system(size: 20, weight: .semibold))
+            .foregroundStyle(bannerPrimaryText)
 
           Text("Use your real screen and your existing context to get value quickly. Tap to open a few suggested questions.")
             .font(.system(size: 14, weight: .medium))

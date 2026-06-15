@@ -118,12 +118,16 @@ struct AppsPage: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            // Search bar
+            // Fixed search toolbar rides on glass; the connector/app list below
+            // stays on solid surfaces (the search field keeps its own solid fill).
             searchBar
                 .padding()
-
-            Divider()
-                .background(OmiColors.backgroundTertiary)
+                .frame(maxWidth: .infinity)
+                .omiGlass(.chrome, radius: 0)
+                .overlay(
+                    Rectangle().fill(OmiColors.border.opacity(0.4)).frame(height: 1),
+                    alignment: .bottom
+                )
 
             // Content
             if appProvider.isLoading {

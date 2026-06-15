@@ -310,13 +310,18 @@ private struct OnboardingSecondBrainPane: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
       } else {
         ZStack(alignment: .bottom) {
-          MemoryGraphSceneView(viewModel: graphViewModel)
-            .ignoresSafeArea()
+          BrainMapCanvasView(
+            snapshot: graphViewModel.snapshot,
+            visibleTypes: graphViewModel.visibleTypes,
+            selectedNodeId: $graphViewModel.selectedNodeId,
+            focusNodeId: graphViewModel.focusNodeId
+          )
+          .ignoresSafeArea()
 
           HStack(spacing: 20) {
-            graphHintItem(icon: "arrow.triangle.2.circlepath", label: "Drag to rotate")
-            graphHintItem(icon: "magnifyingglass", label: "Scroll to zoom")
-            graphHintItem(icon: "hand.draw", label: "Two-finger to pan")
+            graphHintItem(icon: "hand.draw", label: "Drag to pan")
+            graphHintItem(icon: "magnifyingglass", label: "Pinch to zoom")
+            graphHintItem(icon: "hand.tap", label: "Tap a node")
           }
           .padding(.horizontal, 16)
           .padding(.vertical, 10)
