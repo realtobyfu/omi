@@ -82,11 +82,18 @@ struct InsightPage: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            // Header
-            header
-
-            // Filter bar
-            filterBar
+            // Fixed top chrome: title + filters ride on glass; the scrolling
+            // insight list below stays on a solid surface for legibility.
+            VStack(spacing: 0) {
+                header
+                filterBar
+            }
+            .frame(maxWidth: .infinity)
+            .omiGlass(.chrome, radius: 0)
+            .overlay(
+                Rectangle().fill(OmiColors.border.opacity(0.4)).frame(height: 1),
+                alignment: .bottom
+            )
 
             // Content
             if storage.insightHistory.isEmpty {
@@ -640,8 +647,30 @@ struct InsightCard: View {
     }
 }
 
-#Preview {
+#Preview("Wide · Light") {
     InsightPage()
-        .frame(width: 800, height: 600)
+        .frame(width: 900, height: 600)
         .background(OmiColors.backgroundPrimary)
+        .preferredColorScheme(.light)
+}
+
+#Preview("Wide · Dark") {
+    InsightPage()
+        .frame(width: 900, height: 600)
+        .background(OmiColors.backgroundPrimary)
+        .preferredColorScheme(.dark)
+}
+
+#Preview("Narrow · Light") {
+    InsightPage()
+        .frame(width: 540, height: 620)
+        .background(OmiColors.backgroundPrimary)
+        .preferredColorScheme(.light)
+}
+
+#Preview("Narrow · Dark") {
+    InsightPage()
+        .frame(width: 540, height: 620)
+        .background(OmiColors.backgroundPrimary)
+        .preferredColorScheme(.dark)
 }

@@ -88,16 +88,11 @@ struct FocusSummaryWidget: View {
                 )
             }
         }
-        .padding(20)
+        .padding(OmiSpace.md)
         .frame(maxHeight: .infinity, alignment: .topLeading)
-        .background(
-            RoundedRectangle(cornerRadius: 16)
-                .fill(OmiColors.backgroundTertiary.opacity(0.5))
-                .overlay(
-                    RoundedRectangle(cornerRadius: 16)
-                        .stroke(OmiColors.backgroundQuaternary.opacity(0.5), lineWidth: 1)
-                )
-        )
+        // Widget card floats on the dashboard canvas → glass panel chrome.
+        // The stat cards inside stay on SOLID fills (see FocusStatCard).
+        .omiGlass(.panel)
     }
 }
 
@@ -139,9 +134,10 @@ struct FocusStatCard: View {
         .frame(maxWidth: .infinity)
         .padding(.vertical, 10)
         .padding(.horizontal, 8)
+        // Solid stat chip so the dense content reads against the glass card.
         .background(
-            RoundedRectangle(cornerRadius: 10)
-                .fill(OmiColors.backgroundTertiary.opacity(0.6))
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .fill(OmiColors.backgroundTertiary)
         )
     }
 }

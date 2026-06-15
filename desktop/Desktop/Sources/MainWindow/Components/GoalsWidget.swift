@@ -93,9 +93,11 @@ struct GoalsWidget: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }
-        .padding(22)
+        .padding(OmiSpace.lg)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .omiPanel(fill: OmiColors.backgroundSecondary)
+        // Widget card floats on the dashboard canvas → glass panel chrome.
+        // The goal rows inside stay on SOLID fills (see GoalRowView).
+        .omiGlass(.panel)
         .sheet(isPresented: $showingCreateSheet) {
             GoalEditSheet(
                 goal: nil,
@@ -192,15 +194,17 @@ struct GoalRowView: View {
 
     var body: some View {
         HStack(spacing: 14) {
-            // Emoji icon - tapping opens edit sheet
+            // Category icon - tapping opens edit sheet
             ZStack {
                 RoundedRectangle(cornerRadius: 12, style: .continuous)
-                    .fill(OmiColors.backgroundRaised.opacity(0.9))
+                    .fill(goalSymbol.tint.opacity(0.12))
                     .frame(width: 36, height: 36)
-                Text(goalEmoji)
-                    .scaledFont(size: 16)
+                Image(systemName: goalSymbol.name)
+                    .font(.system(size: 16, weight: .semibold))
+                    .foregroundStyle(goalSymbol.tint)
             }
             .onTapGesture { onTap() }
+            .accessibilityHidden(true)
 
             // Content
             VStack(alignment: .leading, spacing: 12) {
@@ -248,9 +252,9 @@ struct GoalRowView: View {
                 // Progress bar with drag gesture
                 GeometryReader { geometry in
                     ZStack(alignment: .leading) {
-                        // Background track - visible light gray
+                        // Background track
                         RoundedRectangle(cornerRadius: 3)
-                            .fill(Color.white.opacity(0.12))
+                            .fill(OmiColors.border)
                             .frame(height: isDragging ? 8 : 6)
 
                         // Progress fill
@@ -261,12 +265,17 @@ struct GoalRowView: View {
                                 height: isDragging ? 8 : 6
                             )
 
-                        // Drag thumb - always visible
-                        Circle()
-                            .fill(.white)
-                            .frame(width: 14, height: 14)
-                            .shadow(color: .black.opacity(0.25), radius: 2, y: 1)
-                            .offset(x: max(0, min(geometry.size.width * displayProgress - 7, geometry.size.width - 14)))
+                        // Drag thumb - shown only while interacting, so the resting
+                        // state reads as a progress bar rather than a slider.
+                        if isHovering || isDragging {
+                            Circle()
+                                .fill(OmiColors.textPrimary)
+                                .frame(width: 14, height: 14)
+                                .overlay(Circle().stroke(OmiColors.backgroundSecondary, lineWidth: 1.5))
+                                .shadow(color: .black.opacity(0.25), radius: 2, y: 1)
+                                .offset(x: max(0, min(geometry.size.width * displayProgress - 7, geometry.size.width - 14)))
+                                .transition(.opacity)
+                        }
                     }
                     .frame(maxHeight: .infinity)
                     .contentShape(Rectangle())
@@ -315,7 +324,7 @@ struct GoalRowView: View {
                                     HStack(spacing: 6) {
                                         Image(systemName: task.completed ? "checkmark.circle.fill" : "circle")
                                             .scaledFont(size: 11)
-                                            .foregroundColor(task.completed ? Color(red: 0.133, green: 0.773, blue: 0.369) : OmiColors.textTertiary)
+                                            .foregroundStyle(task.completed ? OmiColors.success : OmiColors.textTertiary)
 
                                         Text(task.description)
                                             .scaledFont(size: 12)
@@ -343,6 +352,15 @@ struct GoalRowView: View {
                 isHovering = hovering
             }
         }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(goal.title)
+        .accessibilityValue(dragProgressText)
+        .accessibilityAdjustableAction { direction in
+            let step = max(1, (goal.targetValue - goal.minValue) / 20)
+            let delta = direction == .increment ? step : -step
+            let next = max(goal.minValue, min(goal.currentValue + delta, goal.targetValue))
+            onUpdateProgress(next.rounded())
+        }
         .task {
             guard !hasLoadedTasks else { return }
             hasLoadedTasks = true
@@ -356,6 +374,46 @@ struct GoalRowView: View {
             linkedTasks = response.items.filter { $0.goalId == goal.id }
         } catch {
             // Silently fail — linked tasks are supplementary
+        }
+    }
+
+    /// Category-tinted SF Symbol for the goal, derived from the keyword heuristic in
+    /// `goalEmoji`. The emoji string acts as a stable category token so the symbol/tint
+    /// mapping stays in one place and the heuristic doesn't need to be duplicated.
+    private var goalSymbol: (name: String, tint: Color) {
+        switch goalEmoji {
+        case "💰": return ("dollarsign.circle.fill", OmiColors.success)
+        case "🚀": return ("chart.line.uptrend.xyaxis", OmiColors.info)
+        case "🏆": return ("trophy.fill", OmiColors.amber)
+        case "📈": return ("chart.line.uptrend.xyaxis", OmiColors.success)
+        case "💪": return ("dumbbell.fill", OmiColors.warning)
+        case "🏃": return ("figure.run", OmiColors.warning)
+        case "⚖️": return ("scalemass.fill", OmiColors.info)
+        case "🧘": return ("figure.mind.and.body", OmiColors.purpleLight)
+        case "😴": return ("bed.double.fill", OmiColors.info)
+        case "💧": return ("drop.fill", OmiColors.info)
+        case "❤️": return ("heart.fill", OmiColors.error)
+        case "📚": return ("book.fill", OmiColors.warning)
+        case "🎓": return ("graduationcap.fill", OmiColors.info)
+        case "💻": return ("laptopcomputer", OmiColors.purplePrimary)
+        case "🗣️": return ("bubble.left.and.bubble.right.fill", OmiColors.info)
+        case "✍️": return ("square.and.pencil", OmiColors.purplePrimary)
+        case "🎬": return ("film.fill", OmiColors.purpleLight)
+        case "🎵": return ("music.note", OmiColors.purpleLight)
+        case "🎨": return ("paintpalette.fill", OmiColors.purpleLight)
+        case "📸": return ("camera.fill", OmiColors.info)
+        case "✅": return ("checkmark.circle.fill", OmiColors.success)
+        case "🔥": return ("flame.fill", OmiColors.warning)
+        case "⏰": return ("clock.fill", OmiColors.info)
+        case "✈️": return ("airplane", OmiColors.info)
+        case "🏠": return ("house.fill", OmiColors.warning)
+        case "🏦": return ("banknote.fill", OmiColors.success)
+        case "👥": return ("person.2.fill", OmiColors.info)
+        case "👨‍👩‍👧": return ("figure.2.and.child.holdinghands", OmiColors.warning)
+        case "💕": return ("heart.circle.fill", OmiColors.error)
+        case "🌱": return ("leaf.fill", OmiColors.success)
+        case "⭐": return ("star.fill", OmiColors.amber)
+        default: return ("target", OmiColors.purplePrimary)  // 🎯 + fallback
         }
     }
 

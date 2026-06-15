@@ -49,12 +49,10 @@ struct TasksWidget: View {
             } else {
                 let allTasks = (combinedTodayTasks + recentTasks).prefix(3)
 
-                // Task rows + "View all" centered vertically in remaining
-                // cell height — when the Goals card is taller, the row
-                // group floats to the middle instead of pinning to the top.
+                // Rows pin to the top under the header; "View all" pins to the
+                // bottom of the cell so the card fills its height naturally
+                // instead of floating a short list in the middle.
                 VStack(spacing: 0) {
-                    Spacer(minLength: 0)
-
                     VStack(spacing: 10) {
                         ForEach(Array(allTasks)) { task in
                             TaskRowView(
@@ -63,6 +61,8 @@ struct TasksWidget: View {
                             )
                         }
                     }
+
+                    Spacer(minLength: 12)
 
                     Button(action: {
                         NotificationCenter.default.post(
@@ -82,16 +82,16 @@ struct TasksWidget: View {
                         }
                     }
                     .buttonStyle(.plain)
-                    .padding(.top, 8)
-
-                    Spacer(minLength: 0)
                 }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
             }
         }
-        .padding(22)
+        .padding(OmiSpace.lg)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .omiPanel(fill: OmiColors.backgroundSecondary)
+        // Widget card floats on the dashboard canvas → glass panel chrome.
+        // The task rows inside stay on SOLID fills (see TaskRowView) so the
+        // dense content stays legible.
+        .omiGlass(.panel)
     }
 }
 
@@ -116,7 +116,7 @@ struct TaskRowView: View {
             }) {
                 Image(systemName: task.completed ? "checkmark.circle.fill" : "circle")
                     .scaledFont(size: 18)
-                    .foregroundColor(task.completed ? OmiColors.textPrimary : OmiColors.textTertiary)
+                    .foregroundStyle(task.completed ? OmiColors.success : OmiColors.textTertiary)
             }
             .buttonStyle(.plain)
             .disabled(isToggling)
@@ -154,9 +154,11 @@ struct TaskRowView: View {
         }
         .padding(.vertical, 10)
         .padding(.horizontal, 12)
+        // Solid row chip — dense content stays opaque so it reads clearly
+        // against the glass card behind it.
         .background(
-            RoundedRectangle(cornerRadius: 14, style: .continuous)
-                .fill(task.completed ? OmiColors.backgroundRaised.opacity(0.55) : OmiColors.backgroundTertiary.opacity(0.45))
+            RoundedRectangle(cornerRadius: OmiChrome.chipRadius, style: .continuous)
+                .fill(task.completed ? OmiColors.backgroundRaised : OmiColors.backgroundTertiary)
         )
     }
 }

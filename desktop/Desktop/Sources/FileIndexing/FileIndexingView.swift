@@ -191,8 +191,12 @@ struct FileIndexingView: View {
                         .padding(.horizontal, 40)
                 }
             } else {
-                // 3D graph — SceneKit renders its own black background
-                MemoryGraphSceneView(viewModel: graphViewModel)
+                BrainMapCanvasView(
+                    snapshot: graphViewModel.snapshot,
+                    visibleTypes: graphViewModel.visibleTypes,
+                    selectedNodeId: $graphViewModel.selectedNodeId,
+                    focusNodeId: graphViewModel.focusNodeId
+                )
             }
 
             // Floating title + continue button

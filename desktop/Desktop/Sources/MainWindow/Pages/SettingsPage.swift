@@ -122,6 +122,9 @@ struct SettingsContentView: View {
   @ObservedObject private var updaterViewModel = UpdaterViewModel.shared
   @ObservedObject private var shortcutSettings = ShortcutSettings.shared
 
+  // Appearance preference (Auto/Light/Dark)
+  @AppStorage(AppAppearance.storageKey) private var appearanceRaw = AppAppearance.system.rawValue
+
   // Master monitoring state (screen analysis)
   @State private var isMonitoring: Bool
   @State private var isToggling: Bool = false
@@ -558,6 +561,42 @@ struct SettingsContentView: View {
 
   private var generalSection: some View {
     VStack(spacing: 20) {
+      // Appearance picker
+      settingsCard(settingId: "general.appearance") {
+        HStack(spacing: 16) {
+          Image(systemName: "circle.lefthalf.filled")
+            .scaledFont(size: 16)
+            .foregroundStyle(OmiColors.purplePrimary)
+
+          VStack(alignment: .leading, spacing: 4) {
+            Text("Appearance")
+              .scaledFont(size: 16, weight: .semibold)
+              .foregroundStyle(OmiColors.textPrimary)
+
+            Text("Choose Light, Dark, or follow your Mac's setting")
+              .scaledFont(size: 13)
+              .foregroundStyle(OmiColors.textTertiary)
+          }
+
+          Spacer()
+
+          Picker(
+            "Appearance",
+            selection: Binding(
+              get: { AppAppearance(rawValue: appearanceRaw) ?? .system },
+              set: { appearanceRaw = $0.rawValue }
+            )
+          ) {
+            ForEach(AppAppearance.allCases) { option in
+              Text(option.label).tag(option)
+            }
+          }
+          .pickerStyle(.segmented)
+          .labelsHidden()
+          .fixedSize()
+        }
+      }
+
       // Screen Capture toggle
       settingsCard(settingId: "general.screencapture") {
         HStack(spacing: 16) {

@@ -189,7 +189,32 @@ struct ConversationsPage: View {
 
   private var mainConversationsView: some View {
     VStack(spacing: 0) {
-      // Conversations header
+      headerChrome
+
+      // Folder tabs strip is a horizontal scroller, so it lives on the solid
+      // canvas rather than on glass (chrome glass never backs a scroll view).
+      FolderTabsStrip(
+        appState: appState,
+        onCreateFolder: { showCreateFolderSheet = true },
+        onEditFolder: { folder in editingFolder = folder },
+        onDeleteFolder: { folder in deletingFolder = folder }
+      )
+      .padding(.horizontal, OmiSpace.lg)
+      .padding(.top, OmiSpace.sm)
+      .padding(.bottom, OmiSpace.sm)
+
+      // Conversation list
+      listContent
+    }
+  }
+
+  /// Page chrome: the section title, recording actions, and the search/filter
+  /// row grouped into a single full-bleed glass header. The dense conversation
+  /// list and the folder scroller below stay on the solid canvas. Mirrors the
+  /// `NeoDesktopBanner` header pattern in `DesktopHomeView`.
+  private var headerChrome: some View {
+    VStack(spacing: OmiSpace.sm) {
+      // Title + recording actions
       HStack {
         Text("Conversations")
           .scaledFont(size: 18, weight: .semibold)
@@ -203,13 +228,21 @@ struct ConversationsPage: View {
           startRecordingButton
         }
       }
-      .padding(.horizontal, 24)
-      .padding(.top, 18)
-      .padding(.bottom, 12)
 
-      // Conversation list
-      conversationListSection
+      // Search + filters
+      HStack(spacing: OmiSpace.xs) {
+        searchBar
+        filterButtonsRow
+      }
     }
+    .padding(.horizontal, OmiSpace.lg)
+    .padding(.top, OmiSpace.md)
+    .padding(.bottom, OmiSpace.sm)
+    .omiGlass(.chrome, radius: 0)
+    .overlay(
+      Rectangle().fill(OmiColors.border.opacity(0.4)).frame(height: 1),
+      alignment: .bottom
+    )
   }
 
   private var quickNoteButton: some View {
@@ -231,67 +264,54 @@ struct ConversationsPage: View {
     .buttonStyle(.plain)
   }
 
-  // MARK: - Conversation List Section
+  // MARK: - Search Bar
 
-  private var conversationListSection: some View {
-    VStack(spacing: 0) {
-      // Section header with search bar and filters
-      HStack(spacing: 8) {
-        // Search bar
-        HStack(spacing: 8) {
-          Image(systemName: "magnifyingglass")
+  /// A form field, so it stays on a solid control surface for legibility even
+  /// though it lives inside the glass header chrome.
+  private var searchBar: some View {
+    HStack(spacing: 8) {
+      Image(systemName: "magnifyingglass")
+        .scaledFont(size: 13)
+        .foregroundColor(OmiColors.textTertiary)
+
+      TextField("Search conversations...", text: $searchQuery)
+        .textFieldStyle(.plain)
+        .scaledFont(size: 13)
+        .foregroundColor(OmiColors.textPrimary)
+        .onChange(of: searchQuery) { _, newValue in
+          // Feed input to debouncer
+          searchDebouncer.inputQuery = newValue
+        }
+        .onChange(of: searchDebouncer.debouncedQuery) { _, newValue in
+          // Debounced value changed - perform search
+          performSearch(query: newValue)
+        }
+
+      if !searchQuery.isEmpty {
+        Button(action: {
+          searchQuery = ""
+          searchDebouncer.inputQuery = ""
+          searchResults = []
+          searchError = nil
+        }) {
+          Image(systemName: "xmark.circle.fill")
             .scaledFont(size: 13)
             .foregroundColor(OmiColors.textTertiary)
-
-          TextField("Search conversations...", text: $searchQuery)
-            .textFieldStyle(.plain)
-            .scaledFont(size: 13)
-            .foregroundColor(OmiColors.textPrimary)
-            .onChange(of: searchQuery) { _, newValue in
-              // Feed input to debouncer
-              searchDebouncer.inputQuery = newValue
-            }
-            .onChange(of: searchDebouncer.debouncedQuery) { _, newValue in
-              // Debounced value changed - perform search
-              performSearch(query: newValue)
-            }
-
-          if !searchQuery.isEmpty {
-            Button(action: {
-              searchQuery = ""
-              searchDebouncer.inputQuery = ""
-              searchResults = []
-              searchError = nil
-            }) {
-              Image(systemName: "xmark.circle.fill")
-                .scaledFont(size: 13)
-                .foregroundColor(OmiColors.textTertiary)
-            }
-            .buttonStyle(.plain)
-          }
         }
-        .padding(.horizontal, 10)
-        .padding(.vertical, 11)
-        .frame(minHeight: 46)
-        .omiControlSurface(
-          fill: OmiColors.backgroundSecondary, radius: 18, stroke: OmiColors.border.opacity(0.18))
-
-        // Filter buttons
-        filterButtonsRow
+        .buttonStyle(.plain)
       }
-      .padding(.horizontal, 24)
-      .padding(.vertical, 12)
+    }
+    .padding(.horizontal, 10)
+    .padding(.vertical, 11)
+    .frame(minHeight: 46)
+    .omiControlSurface(
+      fill: OmiColors.backgroundSecondary, radius: 18, stroke: OmiColors.border.opacity(0.18))
+  }
 
-      // Folder tabs strip
-      FolderTabsStrip(
-        appState: appState,
-        onCreateFolder: { showCreateFolderSheet = true },
-        onEditFolder: { folder in editingFolder = folder },
-        onDeleteFolder: { folder in deletingFolder = folder }
-      )
-      .padding(.horizontal, 24)
-      .padding(.bottom, 12)
+  // MARK: - Conversation List Section
 
+  private var listContent: some View {
+    Group {
       // List - show search results or regular conversations
       if !searchQuery.isEmpty {
         // Search results view
@@ -792,8 +812,30 @@ private struct TranscriptNotesDivider: View {
   }
 }
 
-#Preview {
+#Preview("Wide · Light") {
   ConversationsPage(appState: AppState(), selectedConversation: .constant(nil))
-    .frame(width: 600, height: 800)
-    .background(OmiColors.backgroundSecondary)
+    .frame(width: 900, height: 680)
+    .background(OmiColors.backgroundPrimary)
+    .preferredColorScheme(.light)
+}
+
+#Preview("Wide · Dark") {
+  ConversationsPage(appState: AppState(), selectedConversation: .constant(nil))
+    .frame(width: 900, height: 680)
+    .background(OmiColors.backgroundPrimary)
+    .preferredColorScheme(.dark)
+}
+
+#Preview("Narrow · Light") {
+  ConversationsPage(appState: AppState(), selectedConversation: .constant(nil))
+    .frame(width: 540, height: 720)
+    .background(OmiColors.backgroundPrimary)
+    .preferredColorScheme(.light)
+}
+
+#Preview("Narrow · Dark") {
+  ConversationsPage(appState: AppState(), selectedConversation: .constant(nil))
+    .frame(width: 540, height: 720)
+    .background(OmiColors.backgroundPrimary)
+    .preferredColorScheme(.dark)
 }

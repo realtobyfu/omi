@@ -452,14 +452,8 @@ struct DashboardPage: View {
             }
             .padding(.horizontal, 18)
             .padding(.vertical, 12)
-            .background(
-                RoundedRectangle(cornerRadius: 14, style: .continuous)
-                    .fill(OmiColors.backgroundSecondary.opacity(0.6))
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: 14, style: .continuous)
-                    .stroke(OmiColors.border.opacity(0.12), lineWidth: 1)
-            )
+            // Collapsed summary strip is chrome floating on the canvas → glass.
+            .omiGlass(.chrome, radius: OmiChrome.chipRadius)
         }
         .buttonStyle(.plain)
         .transition(.opacity.combined(with: .move(edge: .top)))
@@ -558,7 +552,8 @@ struct DashboardPage: View {
 
 }
 
-#Preview {
+@MainActor
+private func dashboardPreview(width: CGFloat) -> some View {
     DashboardPage(
         viewModel: DashboardViewModel(),
         appState: AppState(),
@@ -566,6 +561,25 @@ struct DashboardPage: View {
         chatProvider: ChatProvider(),
         selectedIndex: .constant(0)
     )
-    .frame(width: 800, height: 600)
+    .frame(width: width, height: 640)
     .background(OmiColors.backgroundPrimary)
+}
+
+// Wide (~900pt) and narrow (~540pt), each in light AND dark. OmiColors resolve
+// via NSAppearance, which `.preferredColorScheme` drives — so each scheme gets
+// its own #Preview (two siblings in one container would fight over the window).
+#Preview("Dashboard — Wide · Light") {
+    dashboardPreview(width: 900).preferredColorScheme(.light)
+}
+
+#Preview("Dashboard — Wide · Dark") {
+    dashboardPreview(width: 900).preferredColorScheme(.dark)
+}
+
+#Preview("Dashboard — Narrow · Light") {
+    dashboardPreview(width: 540).preferredColorScheme(.light)
+}
+
+#Preview("Dashboard — Narrow · Dark") {
+    dashboardPreview(width: 540).preferredColorScheme(.dark)
 }

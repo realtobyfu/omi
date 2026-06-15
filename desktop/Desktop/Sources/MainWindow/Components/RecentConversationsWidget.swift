@@ -48,14 +48,9 @@ struct RecentConversationsWidget: View {
                 }
             }
         }
-        .padding(20)
-        .background(
-            RoundedRectangle(cornerRadius: 16)
-                .fill(OmiColors.backgroundTertiary.opacity(0.5))
-                .overlay(
-                    RoundedRectangle(cornerRadius: 16)
-                        .stroke(OmiColors.backgroundQuaternary.opacity(0.5), lineWidth: 1)
-                )
-        )
+        .padding(OmiSpace.md)
+        // Widget card floats on the dashboard canvas → glass panel chrome.
+        // The conversation rows inside keep their own solid styling.
+        .omiGlass(.panel)
     }
 }

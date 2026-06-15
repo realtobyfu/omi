@@ -95,10 +95,8 @@ struct RewindTimelineView: View {
             timeLabels
         }
         .frame(height: timelineHeight + 50)
-        .background(
-            OmiColors.backgroundSecondary.opacity(0.95)
-                .background(.ultraThinMaterial)
-        )
+        // Timeline scrubber is chrome (a control bar), so it rides on glass.
+        .omiGlass(.chrome, radius: 0)
         // Scroll wheel handler for timeline navigation
         .onScrollWheelGesture { delta in
             handleScrollWheel(delta: delta)
