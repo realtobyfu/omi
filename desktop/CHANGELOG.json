@@ -9,7 +9,8 @@
     "Refreshed the app chrome with a translucent liquid-glass look that adapts to light and dark mode",
     "Refreshed the Conversations list and detail headers with the new liquid-glass chrome",
     "Refreshed the Tasks and Memories page headers with the new liquid-glass design",
-    "Extended the liquid-glass chrome to the Insights and Apps page toolbars and the Rewind timeline bar"
+    "Extended the liquid-glass chrome to the Insights and Apps page toolbars and the Rewind timeline bar",
+    "Added a reusable component kit (source chips, confidence badges, status tags, ask composer) for the redesign"
   ],
   "releases": [
     {
