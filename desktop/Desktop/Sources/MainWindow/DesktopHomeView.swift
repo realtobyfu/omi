@@ -35,6 +35,8 @@ struct DesktopHomeView: View {
   @State private var previousIndexBeforeSettings: Int = 0
   @State private var logoPulse = false
   @State private var lastActivationRefresh = Date.distantPast
+  // Weekly recap shareable card (Screen 3) — presented from the dashboard Share button.
+  @State private var showWeeklyRecap = false
   // Dismiss state for the Neo "no desktop access" banner (resets each launch).
   @State private var neoDesktopBannerDismissed = false
 
@@ -684,6 +686,16 @@ struct DesktopHomeView: View {
         .transition(.opacity)
         .animation(.easeInOut(duration: 0.18), value: selectedIndex)
         .clipShape(RoundedRectangle(cornerRadius: OmiChrome.windowRadius, style: .continuous))
+
+        // Weekly recap share affordance — a quiet toolbar button in the top
+        // trailing corner of the dashboard, opening the shareable recap card.
+        if selectedIndex == SidebarNavItem.dashboard.rawValue {
+          WeeklyRecapShareButton { showWeeklyRecap = true }
+            .padding(.trailing, 22)
+            .padding(.top, 18)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
+            .allowsHitTesting(true)
+        }
       }
       .padding(14)
     }
@@ -708,6 +720,15 @@ struct DesktopHomeView: View {
     .overlay {
       // Goal completion celebration overlay
       GoalCelebrationView()
+    }
+    .sheet(isPresented: $showWeeklyRecap) {
+      WeeklyRecapView(
+        stats: WeeklyRecapStats.compute(
+          memories: viewModelContainer.memoriesViewModel.memories,
+          completedTasks: viewModelContainer.tasksStore.completedTasks
+        ),
+        onClose: { showWeeklyRecap = false }
+      )
     }
     .overlay {
       if showTryAskingPopup {

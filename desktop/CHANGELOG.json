@@ -11,7 +11,8 @@
     "Refreshed the Tasks and Memories page headers with the new liquid-glass design",
     "Extended the liquid-glass chrome to the Insights and Apps page toolbars and the Rewind timeline bar",
     "Added a reusable component kit (source chips, confidence badges, status tags, ask composer) for the redesign",
-    "Tasks page now groups into Today, Later, and No deadline sections with counts"
+    "Tasks page now groups into Today, Later, and No deadline sections with counts",
+    "Added a shareable Weekly Recap card summarizing what omi learned this week"
   ],
   "releases": [
     {
