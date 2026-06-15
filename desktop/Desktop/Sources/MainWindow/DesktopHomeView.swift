@@ -58,6 +58,15 @@ struct DesktopHomeView: View {
     selectedIndex == SidebarNavItem.settings.rawValue
   }
 
+  /// Title shown in the native top toolbar for the current section. In settings
+  /// it reflects the selected settings subsection so the header stays meaningful.
+  private var toolbarTitle: String {
+    if isInSettings {
+      return selectedSettingsSection.rawValue
+    }
+    return SidebarNavItem(rawValue: selectedIndex)?.title ?? "Omi"
+  }
+
   var body: some View {
     Group {
       if authState.isRestoringAuth {
@@ -668,34 +677,51 @@ struct DesktopHomeView: View {
           )
           .shadow(color: .black.opacity(0.22), radius: 26, x: 0, y: 14)
 
-        // Page content - switch recreates views on tab change
-        // Extracted into a separate struct so that pages like TasksPage
-        // are not re-rendered when AppState publishes unrelated changes.
-        PageContentView(
-          selectedIndex: selectedIndex,
-          appState: appState,
-          viewModelContainer: viewModelContainer,
-          selectedSettingsSection: $selectedSettingsSection,
-          highlightedSettingId: $highlightedSettingId,
-          selectedTabIndex: $selectedIndex
-        )
-        .id(selectedIndex)
-        // Cross-fade between pages. A directional slide-from-trailing reads
-        // oddly for sidebar navigation (you can move "up" or "down" the list),
-        // so a plain fade matches native macOS behavior (System Settings, Mail).
-        .transition(.opacity)
-        .animation(.easeInOut(duration: 0.18), value: selectedIndex)
-        .clipShape(RoundedRectangle(cornerRadius: OmiChrome.windowRadius, style: .continuous))
+        // Header + page content. The native top toolbar sits flush with the
+        // container's top edge; page content fills below it.
+        VStack(spacing: 0) {
+          MainToolbar(
+            title: toolbarTitle,
+            isSidebarCollapsed: isSidebarCollapsed,
+            onToggleSidebar: {
+              // Section/navigation stays instant; only the sidebar width animates.
+              withAnimation(OmiMotion.nav) { isSidebarCollapsed.toggle() }
+            },
+            onCompose: { FloatingControlBarManager.shared.openAIInput() }
+          ) {
+            // Right-side action cluster. The review-inbox tray badge (an
+            // in-flight change) drops in here alongside the recap share button
+            // without touching the header layout.
+            if selectedIndex == SidebarNavItem.dashboard.rawValue {
+              ToolbarIconButton(
+                systemImage: "square.and.arrow.up",
+                help: "Share your weekly recap"
+              ) {
+                showWeeklyRecap = true
+              }
+            }
+          }
 
-        // Weekly recap share affordance — a quiet toolbar button in the top
-        // trailing corner of the dashboard, opening the shareable recap card.
-        if selectedIndex == SidebarNavItem.dashboard.rawValue {
-          WeeklyRecapShareButton { showWeeklyRecap = true }
-            .padding(.trailing, 22)
-            .padding(.top, 18)
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
-            .allowsHitTesting(true)
+          // Page content - switch recreates views on tab change
+          // Extracted into a separate struct so that pages like TasksPage
+          // are not re-rendered when AppState publishes unrelated changes.
+          PageContentView(
+            selectedIndex: selectedIndex,
+            appState: appState,
+            viewModelContainer: viewModelContainer,
+            selectedSettingsSection: $selectedSettingsSection,
+            highlightedSettingId: $highlightedSettingId,
+            selectedTabIndex: $selectedIndex
+          )
+          .id(selectedIndex)
+          // Cross-fade between pages. A directional slide-from-trailing reads
+          // oddly for sidebar navigation (you can move "up" or "down" the list),
+          // so a plain fade matches native macOS behavior (System Settings, Mail).
+          .transition(.opacity)
+          .animation(.easeInOut(duration: 0.18), value: selectedIndex)
+          .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
+        .clipShape(RoundedRectangle(cornerRadius: OmiChrome.windowRadius, style: .continuous))
       }
       .padding(14)
     }
