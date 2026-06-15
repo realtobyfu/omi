@@ -14,7 +14,8 @@
     "Tasks page now groups into Today, Later, and No deadline sections with counts",
     "Added a shareable Weekly Recap card summarizing what omi learned this week",
     "Redesigned the top toolbar: a quieter, more native macOS header with a sidebar toggle, Ask omi compose button, section title, and monochrome icon actions",
-    "Added a Review Inbox: a toolbar tray surfaces uncertain captures to Keep, Edit, or Discard before they become facts"
+    "Added a Review Inbox: a toolbar tray surfaces uncertain captures to Keep, Edit, or Discard before they become facts",
+    "Redesigned the conversation detail into a receipt view \u2014 transcript and extracted tasks/events as labelled rows, with a scoped Ask omi composer"
   ],
   "releases": [
     {

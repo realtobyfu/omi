@@ -1,6 +1,18 @@
 import SwiftUI
 
-/// Full detail view for a single conversation
+/// Full detail view for a single conversation — the redesign "receipt" layout.
+///
+/// Structure (brief Screen 2):
+///   • Header (glass chrome) — title + timestamp, status, inline actions.
+///   • "What omi captured" (solid) — the transcript, lightly styled as
+///     speaker-labelled lines, NOT chat bubbles.
+///   • "What omi pulled from it" (solid) — extracted tasks + events as rows,
+///     each carrying a `StatusTag` and a `SourceChip` / `ConfidenceBadge`.
+///   • `AskComposer` pinned at the bottom (glass chrome), scoped to this
+///     conversation.
+///
+/// Header / composer ride on glass chrome; the dense transcript and extracted
+/// rows stay on solid surfaces for legibility.
 struct ConversationDetailView: View {
     let conversation: ServerConversation
     let onBack: () -> Void
@@ -15,13 +27,14 @@ struct ConversationDetailView: View {
     var onCreatePerson: ((String) async -> Person?)?
     var onAssignSpeaker: ((String, [String], String?, Bool) async -> Bool)?
 
+    /// Optional hook for the scoped ask composer. When nil, the composer falls
+    /// back to navigating to the Dashboard chat with the question prefilled.
+    var onAsk: ((String) -> Void)?
+
     @StateObject private var appProvider = AppProvider()
     @State private var showAppSelector = false
     @State private var isReprocessing = false
     @State private var selectedAppForReprocess: OmiApp?
-
-    // Transcript drawer state (replaces tab system)
-    @State private var showTranscriptDrawer = false
 
     // Entry animation
     @State private var hasAppeared = false
@@ -69,9 +82,9 @@ struct ConversationDetailView: View {
     }
 
     // Static date formatters — creating DateFormatter is expensive, avoid per-render allocation
-    private static let dayDateFormatter: DateFormatter = {
+    private static let shortDateFormatter: DateFormatter = {
         let f = DateFormatter()
-        f.dateFormat = "EEEE, MMM d, yyyy"
+        f.dateFormat = "MMM d, yyyy"
         return f
     }()
     private static let timeOnlyFormatter: DateFormatter = {
@@ -79,88 +92,52 @@ struct ConversationDetailView: View {
         f.dateFormat = "h:mm a"
         return f
     }()
-    private static let shortDateFormatter: DateFormatter = {
-        let f = DateFormatter()
-        f.dateFormat = "MMM d, yyyy"
-        return f
-    }()
 
-    /// Format date for display
-    private var formattedDate: String {
-        Self.dayDateFormatter.string(from: displayDate)
-    }
-
-    /// Format time for display
-    private var formattedTime: String {
-        Self.timeOnlyFormatter.string(from: displayDate)
-    }
-
-    /// Format time range for header subtitle (e.g., "Jan 15, 2025 from 2:30 PM to 3:15 PM")
+    /// Format time range for the header subtitle
+    /// (e.g., "Jan 15, 2025 · 2:30 PM – 3:15 PM")
     private var formattedTimeRange: String {
         let dateStr = Self.shortDateFormatter.string(from: displayDate)
         let startStr = Self.timeOnlyFormatter.string(from: displayDate)
 
         if let finishedAt = displayConversation.finishedAt {
             let endStr = Self.timeOnlyFormatter.string(from: finishedAt)
-            return "\(dateStr) from \(startStr) to \(endStr)"
+            return "\(dateStr) · \(startStr) – \(endStr)"
         }
-        return "\(dateStr) at \(startStr)"
+        return "\(dateStr) · \(startStr)"
     }
 
+    // MARK: - Body
+
     var body: some View {
-        HStack(spacing: 0) {
-            // Main content (always visible)
-            VStack(alignment: .leading, spacing: 0) {
-                headerView
+        VStack(spacing: 0) {
+            headerView
 
-                ScrollView {
-                    // Card container wrapping summary content
-                    VStack(alignment: .leading, spacing: 0) {
-                        // Card header bar
-                        HStack(spacing: 8) {
-                            Image(systemName: "doc.text")
-                                .scaledFont(size: 12)
-                                .foregroundColor(OmiColors.textTertiary)
-                            Text("Conversation Details")
-                                .scaledFont(size: 13, weight: .medium)
-                                .foregroundColor(OmiColors.textSecondary)
-                            Spacer()
-                        }
-                        .padding(.horizontal, 16)
-                        .padding(.vertical, 10)
-                        .background(OmiColors.backgroundTertiary.opacity(0.4))
-
-                        VStack(alignment: .leading, spacing: 24) {
-                            summaryContent
-                        }
-                        .padding(24)
+            ScrollView {
+                VStack(alignment: .leading, spacing: OmiSpace.lg) {
+                    // Summary / overview (the conversation's gist) stays at the
+                    // top — it's the human-readable lead before the receipt.
+                    if !displayConversation.overview.isEmpty {
+                        overviewSection
                     }
-                    .background(
-                        RoundedRectangle(cornerRadius: 16)
-                            .fill(OmiColors.backgroundSecondary.opacity(0.6))
-                    )
-                    .clipShape(RoundedRectangle(cornerRadius: 16))
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 16)
-                            .stroke(OmiColors.backgroundTertiary.opacity(0.3), lineWidth: 1)
-                    )
-                    .shadow(color: Color.black.opacity(0.1), radius: 20, x: 0, y: 8)
-                    .padding(24)
+
+                    metadataSection
+
+                    capturedSection
+                    pulledSection
+
+                    // App insights stay below the receipt — they're secondary.
+                    if !displayConversation.appsResults.isEmpty {
+                        appResultsSection
+                    }
+                    suggestedAppsSection
                 }
+                .padding(OmiSpace.lg)
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
-            .frame(maxWidth: .infinity)
 
-            // Transcript drawer (slides in from right)
-            if showTranscriptDrawer {
-                Rectangle()
-                    .fill(OmiColors.border)
-                    .frame(width: 1)
-
-                transcriptDrawerView
-                    .frame(width: 450)
-                    .transition(.move(edge: .trailing))
-            }
+            askComposer
         }
+        .background(OmiColors.backgroundPrimary)
         .opacity(hasAppeared ? 1 : 0)
         .offset(y: hasAppeared ? 0 : 20)
         .onAppear {
@@ -172,49 +149,7 @@ struct ConversationDetailView: View {
             await appProvider.fetchApps()
             await onFetchPeople?()
             AnalyticsManager.shared.conversationDetailOpened(conversationId: conversation.id)
-
-            // Load segments from local database if not already present
-            // Segments are stored locally but not loaded with the list view for performance
-            if conversation.transcriptSegments.isEmpty {
-                isLoadingConversation = true
-                do {
-                    // First try local database (faster, works offline)
-                    if let session = try await TranscriptionStorage.shared.getSessionByBackendId(conversation.id) {
-                        let segmentRecords = try await TranscriptionStorage.shared.getSegments(sessionId: session.id!)
-                        if !segmentRecords.isEmpty {
-                            // Convert local records to TranscriptSegments and update conversation
-                            let segments = segmentRecords.map { $0.toTranscriptSegment() }
-                            var updatedConversation = conversation
-                            updatedConversation.transcriptSegments = segments
-                            loadedConversation = updatedConversation
-                            log("ConversationDetail: Loaded \(segments.count) segments from local database")
-                        } else {
-                            // No local segments, fetch from API
-                            let fullConversation = try await APIClient.shared.getConversation(id: conversation.id)
-                            loadedConversation = fullConversation
-                            log("ConversationDetail: Loaded \(fullConversation.transcriptSegments.count) segments from API")
-                        }
-                    } else {
-                        // No local session found, fetch from API
-                        let fullConversation = try await APIClient.shared.getConversation(id: conversation.id)
-                        loadedConversation = fullConversation
-                        log("ConversationDetail: Loaded \(fullConversation.transcriptSegments.count) segments from API (no local session)")
-                    }
-                } catch {
-                    logError("ConversationDetail: Failed to load conversation segments", error: error)
-                }
-                isLoadingConversation = false
-            }
-        }
-        .onReceive(
-            NotificationCenter.default.publisher(for: .desktopAutomationShowConversationTranscriptRequested)
-        ) { notification in
-            guard let conversationId = notification.userInfo?["conversationId"] as? String,
-                  conversationId == displayConversation.id
-            else { return }
-            withAnimation(.easeInOut(duration: 0.2)) {
-                showTranscriptDrawer = true
-            }
+            await loadSegmentsIfNeeded()
         }
         .dismissableSheet(isPresented: $showAppSelector) {
             AppSelectorSheet(
@@ -270,10 +205,40 @@ struct ConversationDetailView: View {
         }
     }
 
+    // MARK: - Segment loading
+
+    private func loadSegmentsIfNeeded() async {
+        // Load segments from local database if not already present. Segments are
+        // stored locally but not loaded with the list view for performance.
+        guard conversation.transcriptSegments.isEmpty else { return }
+        isLoadingConversation = true
+        defer { isLoadingConversation = false }
+        do {
+            // First try local database (faster, works offline)
+            if let session = try await TranscriptionStorage.shared.getSessionByBackendId(conversation.id) {
+                let segmentRecords = try await TranscriptionStorage.shared.getSegments(sessionId: session.id!)
+                if !segmentRecords.isEmpty {
+                    let segments = segmentRecords.map { $0.toTranscriptSegment() }
+                    var updatedConversation = conversation
+                    updatedConversation.transcriptSegments = segments
+                    loadedConversation = updatedConversation
+                    log("ConversationDetail: Loaded \(segments.count) segments from local database")
+                    return
+                }
+            }
+            // No local segments, fetch from API
+            let fullConversation = try await APIClient.shared.getConversation(id: conversation.id)
+            loadedConversation = fullConversation
+            log("ConversationDetail: Loaded \(fullConversation.transcriptSegments.count) segments from API")
+        } catch {
+            logError("ConversationDetail: Failed to load conversation segments", error: error)
+        }
+    }
+
     // MARK: - Header
 
     private var headerView: some View {
-        HStack(spacing: 12) {
+        HStack(spacing: OmiSpace.sm) {
             // Back button
             Button(action: onBack) {
                 HStack(spacing: 6) {
@@ -292,7 +257,7 @@ struct ConversationDetailView: View {
 
             // Title + timestamp subtitle
             VStack(alignment: .leading, spacing: 2) {
-                HStack(spacing: 8) {
+                HStack(spacing: OmiSpace.xs) {
                     Text(displayConversation.title)
                         .scaledFont(size: 18, weight: .semibold)
                         .foregroundColor(OmiColors.textPrimary)
@@ -322,9 +287,6 @@ struct ConversationDetailView: View {
             if displayConversation.status != .completed {
                 statusBadge
             }
-
-            // View Transcript pill button
-            viewTranscriptButton
 
             // Inline action buttons
             inlineActionButtons
@@ -356,45 +318,13 @@ struct ConversationDetailView: View {
         }
     }
 
-    // MARK: - View Transcript Button
-
-    private var viewTranscriptButton: some View {
-        Button(action: {
-            withAnimation(.easeInOut(duration: 0.25)) {
-                showTranscriptDrawer.toggle()
-            }
-        }) {
-            HStack(spacing: 6) {
-                Image(systemName: "text.quote")
-                    .scaledFont(size: 12)
-                Text(showTranscriptDrawer ? "Hide Transcript" : "View Transcript")
-                    .scaledFont(size: 12, weight: .medium)
-            }
-            .foregroundColor(showTranscriptDrawer ? .white : OmiColors.textSecondary)
-            .padding(.horizontal, 12)
-            .padding(.vertical, 6)
-            .background(
-                Capsule()
-                    .fill(showTranscriptDrawer ? OmiColors.purplePrimary : OmiColors.backgroundTertiary)
-            )
-        }
-        .buttonStyle(.plain)
-    }
-
     // MARK: - Inline Action Buttons
 
     private var inlineActionButtons: some View {
-        HStack(spacing: 8) {
+        HStack(spacing: OmiSpace.xs) {
             // Copy link button
             Button(action: { Task { await copyLink() } }) {
-                Image(systemName: isCopyingLink ? "arrow.triangle.2.circlepath" : "link")
-                    .scaledFont(size: 14)
-                    .foregroundColor(OmiColors.textSecondary)
-                    .frame(width: 28, height: 28)
-                    .background(
-                        Circle()
-                            .fill(OmiColors.backgroundTertiary)
-                    )
+                actionGlyph(isCopyingLink ? "arrow.triangle.2.circlepath" : "link", tint: OmiColors.textSecondary)
             }
             .buttonStyle(.plain)
             .disabled(isCopyingLink)
@@ -402,14 +332,7 @@ struct ConversationDetailView: View {
 
             // Copy transcript button
             Button(action: copyTranscript) {
-                Image(systemName: "doc.on.doc")
-                    .scaledFont(size: 14)
-                    .foregroundColor(OmiColors.textSecondary)
-                    .frame(width: 28, height: 28)
-                    .background(
-                        Circle()
-                            .fill(OmiColors.backgroundTertiary)
-                    )
+                actionGlyph("doc.on.doc", tint: OmiColors.textSecondary)
             }
             .buttonStyle(.plain)
             .help("Copy transcript")
@@ -440,14 +363,10 @@ struct ConversationDetailView: View {
                         .disabled(displayConversation.folderId == folder.id)
                     }
                 } label: {
-                    Image(systemName: displayConversation.folderId != nil ? "folder.fill" : "folder")
-                        .scaledFont(size: 14)
-                        .foregroundColor(displayConversation.folderId != nil ? OmiColors.purplePrimary : OmiColors.textSecondary)
-                        .frame(width: 28, height: 28)
-                        .background(
-                            Circle()
-                                .fill(OmiColors.backgroundTertiary)
-                        )
+                    actionGlyph(
+                        displayConversation.folderId != nil ? "folder.fill" : "folder",
+                        tint: displayConversation.folderId != nil ? OmiColors.purplePrimary : OmiColors.textSecondary
+                    )
                 }
                 .menuStyle(.borderlessButton)
                 .frame(width: 28)
@@ -456,17 +375,365 @@ struct ConversationDetailView: View {
 
             // Delete button
             Button(action: { showDeleteConfirmation = true }) {
-                Image(systemName: "trash")
-                    .scaledFont(size: 14)
-                    .foregroundColor(OmiColors.error)
-                    .frame(width: 28, height: 28)
-                    .background(
-                        Circle()
-                            .fill(OmiColors.backgroundTertiary)
-                    )
+                actionGlyph("trash", tint: OmiColors.error)
             }
             .buttonStyle(.plain)
             .help("Delete conversation")
+        }
+    }
+
+    private func actionGlyph(_ systemName: String, tint: Color) -> some View {
+        Image(systemName: systemName)
+            .scaledFont(size: 14)
+            .foregroundColor(tint)
+            .frame(width: 28, height: 28)
+            .background(Circle().fill(OmiColors.backgroundTertiary))
+    }
+
+    private var statusBadge: some View {
+        Text(displayConversation.status.rawValue.replacingOccurrences(of: "_", with: " ").capitalized)
+            .scaledFont(size: 11, weight: .medium)
+            .foregroundColor(statusColor)
+            .padding(.horizontal, OmiSpace.xs)
+            .padding(.vertical, OmiSpace.xxs)
+            .background(Capsule().fill(statusColor.opacity(0.2)))
+    }
+
+    private var statusColor: Color {
+        switch displayConversation.status {
+        case .completed: return OmiColors.success
+        case .processing, .merging: return OmiColors.info
+        case .inProgress: return OmiColors.warning
+        case .failed: return OmiColors.error
+        }
+    }
+
+    // MARK: - Overview Section
+
+    private var overviewSection: some View {
+        VStack(alignment: .leading, spacing: OmiSpace.xs) {
+            sectionLabel(icon: "star.fill", title: "Summary", tint: OmiColors.amber)
+
+            SelectableMarkdown(text: displayConversation.overview, sender: .ai)
+                .textSelection(.enabled)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(OmiSpace.md)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(
+                    RoundedRectangle(cornerRadius: OmiChrome.sectionRadius)
+                        .fill(OmiColors.backgroundSecondary)
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: OmiChrome.sectionRadius)
+                        .strokeBorder(OmiColors.border.opacity(0.3), lineWidth: 1)
+                )
+        }
+    }
+
+    // MARK: - Metadata Section
+
+    private var metadataSection: some View {
+        FlowLayout(spacing: OmiSpace.xs) {
+            SourceChip(source: sourceRawValue)
+            metadataChip(icon: "hourglass", text: displayConversation.formattedDuration)
+            if !displayConversation.structured.category.isEmpty && displayConversation.structured.category != "other" {
+                metadataChip(icon: "tag", text: displayConversation.structured.category.capitalized)
+            }
+        }
+    }
+
+    /// Raw source string forwarded to `SourceChip`, which normalizes it.
+    private var sourceRawValue: String? {
+        displayConversation.source?.rawValue
+    }
+
+    private func metadataChip(icon: String, text: String) -> some View {
+        HStack(spacing: 6) {
+            Image(systemName: icon)
+                .scaledFont(size: 11)
+                .foregroundColor(OmiColors.textTertiary)
+
+            Text(text)
+                .scaledFont(size: 12)
+                .foregroundColor(OmiColors.textSecondary)
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 6)
+        .background(Capsule().fill(OmiColors.backgroundTertiary))
+    }
+
+    // MARK: - "What omi captured" (transcript)
+
+    @ViewBuilder
+    private var capturedSection: some View {
+        VStack(alignment: .leading, spacing: OmiSpace.sm) {
+            HStack(spacing: OmiSpace.xs) {
+                sectionLabel(icon: "text.quote", title: "What omi captured")
+                Spacer()
+                if !displayConversation.transcriptSegments.isEmpty {
+                    countPill(displayConversation.transcriptSegments.count)
+                    Button(action: copyTranscript) {
+                        Image(systemName: "doc.on.doc")
+                            .scaledFont(size: 12)
+                            .foregroundColor(OmiColors.textTertiary)
+                    }
+                    .buttonStyle(.plain)
+                    .help("Copy transcript")
+                }
+            }
+
+            if isLoadingConversation {
+                placeholderCard(icon: nil, text: "Loading transcript…", showsSpinner: true)
+            } else if displayConversation.transcriptSegments.isEmpty {
+                placeholderCard(icon: "text.quote", text: "No transcript captured for this conversation.", showsSpinner: false)
+            } else {
+                let peopleDict = Dictionary(uniqueKeysWithValues: people.map { ($0.id, $0) })
+                VStack(alignment: .leading, spacing: 0) {
+                    ForEach(Array(displayConversation.transcriptSegments.enumerated()), id: \.element.id) { index, segment in
+                        TranscriptLineRow(
+                            segment: segment,
+                            personName: segment.personId.flatMap { peopleDict[$0]?.name },
+                            onSpeakerTapped: segment.isUser ? nil : {
+                                selectedSegmentForNaming = segment
+                            }
+                        )
+                        if index < displayConversation.transcriptSegments.count - 1 {
+                            Divider()
+                                .overlay(OmiColors.border.opacity(0.25))
+                        }
+                    }
+                }
+                .padding(OmiSpace.md)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(
+                    RoundedRectangle(cornerRadius: OmiChrome.sectionRadius)
+                        .fill(OmiColors.backgroundSecondary)
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: OmiChrome.sectionRadius)
+                        .strokeBorder(OmiColors.border.opacity(0.3), lineWidth: 1)
+                )
+            }
+        }
+    }
+
+    private func placeholderCard(icon: String?, text: String, showsSpinner: Bool) -> some View {
+        HStack(spacing: OmiSpace.sm) {
+            if showsSpinner {
+                ProgressView().scaleEffect(0.7)
+            } else if let icon = icon {
+                Image(systemName: icon)
+                    .scaledFont(size: 20)
+                    .foregroundColor(OmiColors.textTertiary.opacity(0.6))
+            }
+            Text(text)
+                .scaledFont(size: 13)
+                .foregroundColor(OmiColors.textTertiary)
+            Spacer()
+        }
+        .padding(OmiSpace.md)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(
+            RoundedRectangle(cornerRadius: OmiChrome.sectionRadius)
+                .fill(OmiColors.backgroundSecondary)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: OmiChrome.sectionRadius)
+                .strokeBorder(OmiColors.border.opacity(0.3), lineWidth: 1)
+        )
+    }
+
+    // MARK: - "What omi pulled from it" (extracted tasks + events)
+
+    @ViewBuilder
+    private var pulledSection: some View {
+        let actionItems = displayConversation.structured.actionItems.filter { !$0.deleted }
+        let events = displayConversation.structured.events
+        let total = actionItems.count + events.count
+
+        VStack(alignment: .leading, spacing: OmiSpace.sm) {
+            HStack(spacing: OmiSpace.xs) {
+                sectionLabel(icon: "sparkles", title: "What omi pulled from it")
+                Spacer()
+                if total > 0 {
+                    countPill(total)
+                }
+            }
+
+            if total == 0 {
+                placeholderCard(
+                    icon: "sparkles",
+                    text: "Nothing extracted yet — omi pulls tasks and events as it processes.",
+                    showsSpinner: false
+                )
+            } else {
+                VStack(spacing: OmiSpace.xs) {
+                    ForEach(actionItems) { item in
+                        ExtractedRow(
+                            icon: "checklist",
+                            text: item.description,
+                            status: item.completed ? .done : .open,
+                            source: sourceRawValue,
+                            isStruckThrough: item.completed
+                        )
+                    }
+                    ForEach(events) { event in
+                        ExtractedRow(
+                            icon: "calendar",
+                            text: event.title,
+                            subtitle: eventSubtitle(event),
+                            status: event.created ? .done : .open,
+                            statusLabelOverride: event.created ? "Added" : "Suggested",
+                            source: sourceRawValue,
+                            isStruckThrough: false
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    private static let eventDateFormatter: DateFormatter = {
+        let f = DateFormatter()
+        f.dateFormat = "EEE, MMM d · h:mm a"
+        return f
+    }()
+
+    private func eventSubtitle(_ event: Event) -> String? {
+        var parts: [String] = [Self.eventDateFormatter.string(from: event.startsAt)]
+        if event.duration > 0 {
+            parts.append("\(event.duration) min")
+        }
+        return parts.joined(separator: " · ")
+    }
+
+    // MARK: - Section helpers
+
+    private func sectionLabel(icon: String, title: String, tint: Color? = nil) -> some View {
+        HStack(spacing: 6) {
+            Image(systemName: icon)
+                .scaledFont(size: 13)
+                .foregroundColor(tint ?? OmiColors.textSecondary)
+            Text(title)
+                .scaledFont(size: 14, weight: .semibold)
+                .foregroundColor(OmiColors.textSecondary)
+        }
+    }
+
+    private func countPill(_ count: Int) -> some View {
+        Text("\(count)")
+            .scaledFont(size: 11, weight: .medium)
+            .foregroundColor(OmiColors.purplePrimary)
+            .padding(.horizontal, OmiSpace.xs)
+            .padding(.vertical, 2)
+            .background(Capsule().fill(OmiColors.purplePrimary.opacity(0.15)))
+    }
+
+    // MARK: - Ask Composer (scoped to this conversation)
+
+    private var askComposer: some View {
+        AskComposer(
+            placeholder: "Ask about this conversation…",
+            scope: displayConversation.title
+        ) { question in
+            handleAsk(question)
+        }
+        .padding(.horizontal, OmiSpace.lg)
+        .padding(.vertical, OmiSpace.sm)
+        .background(
+            // Hairline above the composer so it reads as pinned chrome.
+            OmiColors.border.opacity(0.4)
+                .frame(height: 1),
+            alignment: .top
+        )
+    }
+
+    private func handleAsk(_ question: String) {
+        if let onAsk = onAsk {
+            onAsk(question)
+            return
+        }
+        // TODO(conversation-scoped-ask): there is no conversation-scoped chat path
+        // yet — the Dashboard chat is global. Until that lands, forward the
+        // question (prefixed with the conversation title for context) to the
+        // Dashboard chat so it isn't dropped. Replace with a true scoped ask once
+        // ChatProvider accepts a conversation filter.
+        let scoped = "Regarding \"\(displayConversation.title)\": \(question)"
+        NotificationCenter.default.post(
+            name: .navigateToChat,
+            object: nil,
+            userInfo: ["prefill": scoped, "conversationId": conversation.id]
+        )
+    }
+
+    // MARK: - App Results Section
+
+    private var appResultsSection: some View {
+        VStack(alignment: .leading, spacing: OmiSpace.sm) {
+            HStack {
+                sectionLabel(icon: "wand.and.stars", title: "App Insights")
+                Spacer()
+                Button(action: { showAppSelector = true }) {
+                    HStack(spacing: 4) {
+                        Image(systemName: "arrow.triangle.2.circlepath")
+                            .scaledFont(size: 11)
+                        Text("Reprocess")
+                            .scaledFont(size: 12)
+                    }
+                    .foregroundColor(OmiColors.purplePrimary)
+                }
+                .buttonStyle(.plain)
+                .disabled(isReprocessing)
+            }
+
+            ForEach(displayConversation.appsResults) { result in
+                AppResultCard(
+                    result: result,
+                    app: appProvider.apps.first { $0.id == result.appId }
+                )
+            }
+        }
+    }
+
+    // MARK: - Suggested Apps Section
+
+    private var suggestedAppsSection: some View {
+        VStack(alignment: .leading, spacing: OmiSpace.sm) {
+            sectionLabel(icon: "square.grid.2x2", title: "Try with Apps")
+
+            let memoryApps = appProvider.apps.filter {
+                $0.capabilities.contains("memories") &&
+                !displayConversation.appsResults.contains(where: { $0.appId == $0.id })
+            }.prefix(4)
+
+            if memoryApps.isEmpty && !appProvider.isLoading {
+                Text("Enable apps with memory capability to get additional insights")
+                    .scaledFont(size: 13)
+                    .foregroundColor(OmiColors.textTertiary)
+                    .padding()
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(
+                        RoundedRectangle(cornerRadius: OmiChrome.controlRadius)
+                            .fill(OmiColors.backgroundSecondary)
+                    )
+            } else {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: OmiSpace.sm) {
+                        ForEach(Array(memoryApps)) { app in
+                            SuggestedAppCard(
+                                app: app,
+                                isLoading: selectedAppForReprocess?.id == app.id && isReprocessing,
+                                onTap: {
+                                    selectedAppForReprocess = app
+                                    Task {
+                                        await reprocessWithApp(app)
+                                    }
+                                }
+                            )
+                        }
+                    }
+                }
+            }
         }
     }
 
@@ -534,182 +801,27 @@ struct ConversationDetailView: View {
         }
     }
 
-    private var statusBadge: some View {
-        Text(displayConversation.status.rawValue.replacingOccurrences(of: "_", with: " ").capitalized)
-            .scaledFont(size: 11, weight: .medium)
-            .foregroundColor(statusColor)
-            .padding(.horizontal, 8)
-            .padding(.vertical, 4)
-            .background(
-                Capsule()
-                    .fill(statusColor.opacity(0.2))
+    private func reprocessWithApp(_ app: OmiApp) async {
+        isReprocessing = true
+        defer {
+            isReprocessing = false
+            selectedAppForReprocess = nil
+            showAppSelector = false
+        }
+
+        AnalyticsManager.shared.conversationReprocessed(conversationId: conversation.id, appId: app.id)
+
+        do {
+            try await APIClient.shared.reprocessConversation(
+                conversationId: conversation.id,
+                appId: app.id
             )
-    }
-
-    private var statusColor: Color {
-        switch displayConversation.status {
-        case .completed:
-            return OmiColors.success
-        case .processing, .merging:
-            return OmiColors.info
-        case .inProgress:
-            return OmiColors.warning
-        case .failed:
-            return OmiColors.error
+        } catch {
+            logError("Failed to reprocess conversation", error: error)
         }
     }
 
-    // MARK: - Summary Content (always visible, no tabs)
-
-    @ViewBuilder
-    private var summaryContent: some View {
-        // Overview section
-        if !displayConversation.overview.isEmpty {
-            overviewSection
-        }
-
-        // Metadata chips
-        metadataSection
-
-        // App Results section
-        if !displayConversation.appsResults.isEmpty {
-            appResultsSection
-        }
-
-        // Suggested apps section
-        suggestedAppsSection
-
-        // Action items section
-        if !displayConversation.structured.actionItems.isEmpty {
-            actionItemsSection
-        }
-    }
-
-    // MARK: - Transcript Drawer
-
-    @ViewBuilder
-    private var transcriptDrawerView: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            // Drawer header
-            HStack(spacing: 10) {
-                Image(systemName: "text.quote")
-                    .scaledFont(size: 14)
-                    .foregroundColor(OmiColors.textSecondary)
-
-                Text("Transcript")
-                    .scaledFont(size: 15, weight: .semibold)
-                    .foregroundColor(OmiColors.textPrimary)
-
-                // Segment count badge
-                Text("\(displayConversation.transcriptSegments.count)")
-                    .scaledFont(size: 11, weight: .medium)
-                    .foregroundColor(OmiColors.purplePrimary)
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 2)
-                    .background(
-                        Capsule()
-                            .fill(OmiColors.purplePrimary.opacity(0.15))
-                    )
-
-                Spacer()
-
-                // Copy button
-                Button(action: copyTranscript) {
-                    Image(systemName: "doc.on.doc")
-                        .scaledFont(size: 13)
-                        .foregroundColor(OmiColors.textSecondary)
-                        .frame(width: 28, height: 28)
-                        .background(
-                            Circle()
-                                .fill(OmiColors.backgroundTertiary)
-                        )
-                }
-                .buttonStyle(.plain)
-                .help("Copy transcript")
-
-                // Close button
-                Button(action: {
-                    withAnimation(.easeInOut(duration: 0.25)) {
-                        showTranscriptDrawer = false
-                    }
-                }) {
-                    Image(systemName: "xmark")
-                        .scaledFont(size: 13)
-                        .foregroundColor(OmiColors.textSecondary)
-                        .frame(width: 28, height: 28)
-                        .background(
-                            Circle()
-                                .fill(OmiColors.backgroundTertiary)
-                        )
-                }
-                .buttonStyle(.plain)
-                .help("Close transcript")
-            }
-            .padding(.horizontal, 20)
-            .padding(.vertical, 14)
-            .omiGlass(.chrome, radius: 0)
-            .overlay(
-                Rectangle().fill(OmiColors.border.opacity(0.4)).frame(height: 1),
-                alignment: .bottom
-            )
-
-            // Drawer content
-            if displayConversation.transcriptSegments.isEmpty && !isLoadingConversation {
-                // Empty state
-                VStack(spacing: 12) {
-                    Image(systemName: "text.quote")
-                        .scaledFont(size: 40)
-                        .foregroundColor(OmiColors.textTertiary.opacity(0.5))
-
-                    Text("No transcript available")
-                        .scaledFont(size: 14)
-                        .foregroundColor(OmiColors.textTertiary)
-                }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-            } else if isLoadingConversation {
-                // Loading state
-                VStack(spacing: 12) {
-                    ProgressView()
-                        .scaleEffect(0.8)
-
-                    Text("Loading transcript...")
-                        .scaledFont(size: 14)
-                        .foregroundColor(OmiColors.textTertiary)
-                }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-            } else {
-                // LazyVStack is a DIRECT child of ScrollView so it gets bounded proposed height
-                // and only materializes visible children.
-                ScrollView {
-                    LazyVStack(alignment: .leading, spacing: 12) {
-                        transcriptBubblesContent
-                    }
-                    .padding(16)
-                }
-            }
-        }
-        .background(OmiColors.backgroundPrimary)
-    }
-
-    // MARK: - Transcript Bubbles (shared)
-
-    /// Flat content intended to be placed inside a parent LazyVStack.
-    /// Do NOT wrap this in another LazyVStack or VStack — it emits ForEach items directly.
-    @ViewBuilder
-    private var transcriptBubblesContent: some View {
-        let peopleDict = Dictionary(uniqueKeysWithValues: people.map { ($0.id, $0) })
-        ForEach(displayConversation.transcriptSegments) { segment in
-            SpeakerBubbleView(
-                segment: segment,
-                isUser: segment.isUser,
-                personName: segment.personId.flatMap { peopleDict[$0]?.name },
-                onSpeakerTapped: segment.isUser ? nil : {
-                    selectedSegmentForNaming = segment
-                }
-            )
-            .padding(.horizontal, 16)
-        }
-    }
+    // MARK: - Speaker assignment persistence
 
     @MainActor
     private func updateDisplayedConversation(segmentIndices: [Int], isUser: Bool, personId: String?) {
@@ -750,263 +862,170 @@ struct ConversationDetailView: View {
             logError("ConversationDetail: Failed to persist speaker assignment locally", error: error)
         }
     }
+}
 
-    // MARK: - Overview Section
+// MARK: - Transcript Line Row
 
-    private var overviewSection: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 6) {
-                Image(systemName: "star.fill")
-                    .scaledFont(size: 13)
-                    .foregroundColor(Color(red: 0.95, green: 0.75, blue: 0.15))
+/// A lightly-styled transcript line — speaker label + text on a solid surface.
+/// Deliberately NOT a chat bubble: the detail is a "receipt", so the transcript
+/// reads as a document, not a messaging thread.
+private struct TranscriptLineRow: View {
+    let segment: TranscriptSegment
+    var personName: String? = nil
+    var onSpeakerTapped: (() -> Void)? = nil
 
-                Text("Summary")
-                    .scaledFont(size: 14, weight: .semibold)
-                    .foregroundColor(OmiColors.textSecondary)
+    private var speakerLabel: String {
+        if segment.isUser { return "You" }
+        if let name = personName { return name }
+        return "Speaker \(segment.speakerId)"
+    }
+
+    private func formatTime(_ seconds: Double) -> String {
+        let totalSeconds = Int(seconds)
+        return String(format: "%d:%02d", totalSeconds / 60, totalSeconds % 60)
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(spacing: OmiSpace.xs) {
+                speakerName
+                Text(formatTime(segment.start))
+                    .scaledFont(size: 11)
+                    .foregroundColor(OmiColors.textQuaternary)
+                Spacer()
             }
 
-            SelectableMarkdown(text: displayConversation.overview, sender: .ai)
-                .textSelection(.enabled)
-                .environment(\.colorScheme, .dark)
+            Text(segment.text)
+                .scaledFont(size: 14)
+                .foregroundColor(OmiColors.textPrimary)
+                .fixedSize(horizontal: false, vertical: true)
                 .frame(maxWidth: .infinity, alignment: .leading)
-        }
-    }
 
-    // MARK: - Metadata Section
-
-    private var metadataSection: some View {
-        HStack(spacing: 12) {
-            // Source chip (device indicator)
-            sourceChip
-
-            // Duration chip
-            metadataChip(icon: "hourglass", text: displayConversation.formattedDuration)
-
-            // Category chip
-            if !displayConversation.structured.category.isEmpty && displayConversation.structured.category != "other" {
-                metadataChip(icon: "tag", text: displayConversation.structured.category.capitalized)
+            if !segment.translations.isEmpty {
+                ForEach(segment.translations, id: \.lang) { translation in
+                    Text(translation.text)
+                        .scaledFont(size: 13)
+                        .italic()
+                        .foregroundColor(OmiColors.textSecondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
             }
+        }
+        .padding(.vertical, OmiSpace.xs)
+    }
 
-            Spacer()
+    @ViewBuilder
+    private var speakerName: some View {
+        if !segment.isUser, let onTap = onSpeakerTapped {
+            Button(action: onTap) {
+                HStack(spacing: 4) {
+                    Text(speakerLabel)
+                        .scaledFont(size: 12, weight: .semibold)
+                    if personName == nil {
+                        Image(systemName: "pencil")
+                            .scaledFont(size: 10)
+                    }
+                }
+                .foregroundColor(personName != nil ? OmiColors.purplePrimary : OmiColors.textTertiary)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("transcript_speaker_button_\(segment.id)")
+            .accessibilityLabel("Transcript speaker \(speakerLabel)")
+            .onHover { hovering in
+                if hovering { NSCursor.pointingHand.push() } else { NSCursor.pop() }
+            }
+        } else {
+            Text(speakerLabel)
+                .scaledFont(size: 12, weight: .semibold)
+                .foregroundColor(segment.isUser ? OmiColors.purplePrimary : OmiColors.textTertiary)
         }
     }
+}
 
-    private var sourceChip: some View {
-        metadataChip(icon: "dot.radiowaves.left.and.right", text: sourceLabel)
-    }
+// MARK: - Extracted Row
 
-    private var sourceLabel: String {
-        switch displayConversation.source {
-        case .desktop: return "Desktop"
-        case .omi: return "omi"
-        case .phone: return "Phone"
-        case .appleWatch: return "Apple Watch"
-        case .workflow: return "Workflow"
-        case .screenpipe: return "Screenpipe"
-        case .friend, .friendCom: return "Friend"
-        case .openglass: return "OpenGlass"
-        case .frame: return "Frame"
-        case .bee: return "Bee"
-        case .limitless: return "Limitless"
-        case .plaud: return "Plaud"
-        default: return "Unknown"
-        }
-    }
+/// One extracted item (task or event) in "What omi pulled from it". Each row is a
+/// solid surface carrying the item text, an optional subtitle (event time), a
+/// `StatusTag`, and a `SourceChip` pointing back at where it came from.
+private struct ExtractedRow: View {
+    let icon: String
+    let text: String
+    var subtitle: String? = nil
+    let status: StatusTag.Status
+    /// When set, overrides the tag's default label (e.g. "Added"/"Suggested" for
+    /// events, which aren't quite "Done"/"Open").
+    var statusLabelOverride: String? = nil
+    var source: String?
+    var isStruckThrough: Bool = false
 
-    private func metadataChip(icon: String, text: String) -> some View {
-        HStack(spacing: 6) {
+    var body: some View {
+        HStack(alignment: .top, spacing: OmiSpace.sm) {
             Image(systemName: icon)
-                .scaledFont(size: 11)
-                .foregroundColor(OmiColors.textTertiary)
+                .scaledFont(size: 14)
+                .foregroundColor(status == .done ? OmiColors.success : OmiColors.textTertiary)
+                .frame(width: 18)
 
-            Text(text)
-                .scaledFont(size: 12)
-                .foregroundColor(OmiColors.textSecondary)
+            VStack(alignment: .leading, spacing: OmiSpace.xxs) {
+                Text(text)
+                    .scaledFont(size: 14)
+                    .foregroundColor(isStruckThrough ? OmiColors.textTertiary : OmiColors.textPrimary)
+                    .strikethrough(isStruckThrough, color: OmiColors.textTertiary)
+                    .textSelection(.enabled)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+
+                if let subtitle = subtitle {
+                    Text(subtitle)
+                        .scaledFont(size: 12)
+                        .foregroundColor(OmiColors.textTertiary)
+                }
+
+                FlowLayout(spacing: OmiSpace.xs) {
+                    if let override = statusLabelOverride {
+                        OverrideTag(label: override, status: status)
+                    } else {
+                        StatusTag(status: status)
+                    }
+                    SourceChip(source: source)
+                }
+                .padding(.top, 2)
+            }
         }
-        .padding(.horizontal, 10)
-        .padding(.vertical, 6)
+        .padding(OmiSpace.sm)
+        .frame(maxWidth: .infinity, alignment: .leading)
         .background(
-            Capsule()
-                .fill(OmiColors.backgroundTertiary)
+            RoundedRectangle(cornerRadius: OmiChrome.controlRadius)
+                .fill(OmiColors.backgroundSecondary)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: OmiChrome.controlRadius)
+                .strokeBorder(OmiColors.border.opacity(0.3), lineWidth: 1)
         )
     }
-
-    // MARK: - App Results Section
-
-    private var appResultsSection: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack {
-                Text("App Insights")
-                    .scaledFont(size: 14, weight: .semibold)
-                    .foregroundColor(OmiColors.textSecondary)
-
-                Spacer()
-
-                Button(action: { showAppSelector = true }) {
-                    HStack(spacing: 4) {
-                        Image(systemName: "arrow.triangle.2.circlepath")
-                            .scaledFont(size: 11)
-                        Text("Reprocess")
-                            .scaledFont(size: 12)
-                    }
-                    .foregroundColor(OmiColors.purplePrimary)
-                }
-                .buttonStyle(.plain)
-                .disabled(isReprocessing)
-            }
-
-            ForEach(displayConversation.appsResults) { result in
-                AppResultCard(
-                    result: result,
-                    app: appProvider.apps.first { $0.id == result.appId }
-                )
-            }
-        }
-    }
-
-    // MARK: - Suggested Apps Section
-
-    private var suggestedAppsSection: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack {
-                Text("Try with Apps")
-                    .scaledFont(size: 14, weight: .semibold)
-                    .foregroundColor(OmiColors.textSecondary)
-
-                Spacer()
-            }
-
-            let memoryApps = appProvider.apps.filter {
-                $0.capabilities.contains("memories") &&
-                !displayConversation.appsResults.contains(where: { $0.appId == $0.id })
-            }.prefix(4)
-
-            if memoryApps.isEmpty && !appProvider.isLoading {
-                Text("Enable apps with memory capability to get additional insights")
-                    .scaledFont(size: 13)
-                    .foregroundColor(OmiColors.textTertiary)
-                    .padding()
-                    .frame(maxWidth: .infinity)
-                    .background(
-                        RoundedRectangle(cornerRadius: 8)
-                            .fill(OmiColors.backgroundSecondary)
-                    )
-            } else {
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 12) {
-                        ForEach(Array(memoryApps)) { app in
-                            SuggestedAppCard(
-                                app: app,
-                                isLoading: selectedAppForReprocess?.id == app.id && isReprocessing,
-                                onTap: {
-                                    selectedAppForReprocess = app
-                                    Task {
-                                        await reprocessWithApp(app)
-                                    }
-                                }
-                            )
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    // MARK: - Reprocess
-
-    private func reprocessWithApp(_ app: OmiApp) async {
-        isReprocessing = true
-        defer {
-            isReprocessing = false
-            selectedAppForReprocess = nil
-            showAppSelector = false
-        }
-
-        // Track reprocess
-        AnalyticsManager.shared.conversationReprocessed(conversationId: conversation.id, appId: app.id)
-
-        do {
-            try await APIClient.shared.reprocessConversation(
-                conversationId: conversation.id,
-                appId: app.id
-            )
-        } catch {
-            logError("Failed to reprocess conversation", error: error)
-        }
-    }
-
-    // MARK: - Action Items Section
-
-    private var actionItemsSection: some View {
-        let activeItems = displayConversation.structured.actionItems.filter { !$0.deleted }
-        return VStack(alignment: .leading, spacing: 12) {
-            HStack(spacing: 8) {
-                Image(systemName: "checklist")
-                    .scaledFont(size: 14)
-                    .foregroundColor(OmiColors.textSecondary)
-
-                Text("Action Items")
-                    .scaledFont(size: 16, weight: .semibold)
-                    .foregroundColor(OmiColors.textSecondary)
-
-                // Count badge
-                Text("\(activeItems.count)")
-                    .scaledFont(size: 11, weight: .medium)
-                    .foregroundColor(OmiColors.purplePrimary)
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 2)
-                    .background(
-                        Capsule()
-                            .fill(OmiColors.purplePrimary.opacity(0.15))
-                    )
-
-                Spacer()
-            }
-
-            VStack(alignment: .leading, spacing: 8) {
-                ForEach(activeItems) { item in
-                    HStack(alignment: .top, spacing: 10) {
-                        Image(systemName: item.completed ? "checkmark.circle.fill" : "circle")
-                            .scaledFont(size: 16)
-                            .foregroundColor(item.completed ? OmiColors.success : OmiColors.textTertiary)
-
-                        Text(item.description)
-                            .scaledFont(size: 14)
-                            .foregroundColor(item.completed ? OmiColors.textTertiary : OmiColors.textPrimary)
-                            .textSelection(.enabled)
-                            .strikethrough(item.completed, color: OmiColors.textTertiary)
-                    }
-                    .padding(12)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(
-                        RoundedRectangle(cornerRadius: 12)
-                            .fill(OmiColors.backgroundTertiary)
-                    )
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 12)
-                            .stroke(OmiColors.backgroundTertiary.opacity(0.3), lineWidth: 1)
-                    )
-                }
-            }
-        }
-    }
 }
 
-#Preview {
-    ConversationDetailView(
-        conversation: ServerConversation.preview,
-        onBack: { }
-    )
-    .frame(width: 600, height: 800)
-    .background(OmiColors.backgroundPrimary)
-}
+/// A tag styled like `StatusTag` but with a custom label — used for events,
+/// whose open/done axis reads better as "Suggested"/"Added".
+private struct OverrideTag: View {
+    let label: String
+    let status: StatusTag.Status
 
-// Preview helper
-extension ServerConversation {
-    static var preview: ServerConversation {
-        // This would need to be implemented with a proper initializer
-        // For now, previews won't work without mock data
-        fatalError("Preview not implemented")
+    var body: some View {
+        HStack(spacing: OmiSpace.xxs) {
+            Image(systemName: status.icon)
+                .scaledFont(size: 10, weight: .semibold)
+            Text(label)
+                .scaledFont(size: 11, weight: .semibold)
+        }
+        .foregroundColor(status.tint)
+        .padding(.horizontal, OmiSpace.xs)
+        .padding(.vertical, OmiSpace.xxs)
+        .background(Capsule(style: .continuous).fill(status.tint.opacity(0.14)))
+        .fixedSize()
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Status: \(label)")
     }
 }
 
@@ -1309,4 +1328,102 @@ struct AppSelectorRow: View {
         .disabled(isLoading)
         .onHover { isHovering = $0 }
     }
+}
+
+// MARK: - Previews
+
+extension ServerConversation {
+    /// A fully-populated mock for previews — overview, transcript, and extracted
+    /// tasks, so the receipt sections render.
+    static func previewMock(transcript: Bool = true, extracted: Bool = true) -> ServerConversation {
+        let segments: [TranscriptSegment] = transcript ? [
+            TranscriptSegment(
+                id: "s1", text: "Let's lock the redesign scope before standup tomorrow.",
+                speaker: "speaker_0", isUser: false, personId: nil, start: 2, end: 6
+            ),
+            TranscriptSegment(
+                id: "s2", text: "Agreed. I'll send the receipt-detail mock to the team tonight.",
+                speaker: "speaker_1", isUser: true, personId: nil, start: 7, end: 12
+            ),
+            TranscriptSegment(
+                id: "s3", text: "And we should book a 30-minute review for Thursday.",
+                speaker: "speaker_0", isUser: false, personId: nil, start: 13, end: 17
+            ),
+        ] : []
+
+        let actionItems: [ActionItem] = extracted ? [
+            ActionItem(description: "Send the receipt-detail mock to the team", completed: false, deleted: false),
+            ActionItem(description: "Lock the redesign scope", completed: true, deleted: false),
+        ] : []
+
+        let structured = Structured(
+            title: "Redesign scope review",
+            overview: "The team agreed to **lock the redesign scope** before tomorrow's standup. Action items were captured for the mock hand-off and a follow-up review.",
+            emoji: "\u{1F5C2}",
+            category: "work",
+            actionItems: actionItems,
+            events: []
+        )
+
+        return ServerConversation(
+            id: "preview-conversation",
+            createdAt: Date(),
+            startedAt: Date().addingTimeInterval(-1800),
+            finishedAt: Date().addingTimeInterval(-600),
+            structured: structured,
+            transcriptSegments: segments,
+            geolocation: nil,
+            photos: [],
+            appsResults: [],
+            source: .desktop,
+            language: "en",
+            status: .completed,
+            discarded: false,
+            deleted: false,
+            isLocked: false,
+            starred: false,
+            folderId: nil,
+            inputDeviceName: nil
+        )
+    }
+}
+
+#Preview("Detail — Wide / Light") {
+    ConversationDetailView(
+        conversation: .previewMock(),
+        onBack: {}
+    )
+    .frame(width: 900, height: 720)
+    .background(OmiColors.backgroundPrimary)
+    .preferredColorScheme(.light)
+}
+
+#Preview("Detail — Wide / Dark") {
+    ConversationDetailView(
+        conversation: .previewMock(),
+        onBack: {}
+    )
+    .frame(width: 900, height: 720)
+    .background(OmiColors.backgroundPrimary)
+    .preferredColorScheme(.dark)
+}
+
+#Preview("Detail — Narrow / Light") {
+    ConversationDetailView(
+        conversation: .previewMock(),
+        onBack: {}
+    )
+    .frame(width: 540, height: 760)
+    .background(OmiColors.backgroundPrimary)
+    .preferredColorScheme(.light)
+}
+
+#Preview("Detail — Narrow / Dark (empty extraction)") {
+    ConversationDetailView(
+        conversation: .previewMock(transcript: false, extracted: false),
+        onBack: {}
+    )
+    .frame(width: 540, height: 760)
+    .background(OmiColors.backgroundPrimary)
+    .preferredColorScheme(.dark)
 }
