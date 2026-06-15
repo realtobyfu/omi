@@ -605,6 +605,19 @@ actor MemoryStorage {
         }
     }
 
+    /// Mark a memory reviewed/kept by backend ID. Keeps the local cache in sync
+    /// with a Review-inbox "Keep" so auto-refresh doesn't resurface the capture.
+    func markReviewedByBackendId(_ backendId: String, reviewed: Bool) async throws {
+        let db = try await ensureInitialized()
+
+        try await db.write { database in
+            try database.execute(
+                sql: "UPDATE memories SET reviewed = ?, updatedAt = ? WHERE backendId = ?",
+                arguments: [reviewed, Date(), backendId]
+            )
+        }
+    }
+
     /// Update visibility by backend ID
     func updateVisibilityByBackendId(_ backendId: String, visibility: String) async throws {
         let db = try await ensureInitialized()
