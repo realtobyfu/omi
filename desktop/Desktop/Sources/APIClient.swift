@@ -1436,6 +1436,13 @@ extension APIClient {
     let _: MemoryStatusResponse = try await patch("v3/memories/\(id)", body: body)
   }
 
+  /// Marks a memory as reviewed (kept) or un-reviewed.
+  /// Mirrors the backend `POST /v3/memories/{id}/review?value=<bool>` endpoint,
+  /// which takes the flag as a query parameter (not a JSON body).
+  func reviewMemory(id: String, value: Bool) async throws {
+    let _: MemoryStatusResponse = try await post("v3/memories/\(id)/review?value=\(value)")
+  }
+
   /// Updates a memory's visibility
   func updateMemoryVisibility(id: String, visibility: String) async throws {
     struct VisibilityRequest: Encodable {

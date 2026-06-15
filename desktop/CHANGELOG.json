@@ -13,7 +13,8 @@
     "Added a reusable component kit (source chips, confidence badges, status tags, ask composer) for the redesign",
     "Tasks page now groups into Today, Later, and No deadline sections with counts",
     "Added a shareable Weekly Recap card summarizing what omi learned this week",
-    "Redesigned the top toolbar: a quieter, more native macOS header with a sidebar toggle, Ask omi compose button, section title, and monochrome icon actions"
+    "Redesigned the top toolbar: a quieter, more native macOS header with a sidebar toggle, Ask omi compose button, section title, and monochrome icon actions",
+    "Added a Review Inbox: a toolbar tray surfaces uncertain captures to Keep, Edit, or Discard before they become facts"
   ],
   "releases": [
     {

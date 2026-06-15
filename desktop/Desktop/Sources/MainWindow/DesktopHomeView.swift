@@ -37,6 +37,10 @@ struct DesktopHomeView: View {
   @State private var lastActivationRefresh = Date.distantPast
   // Weekly recap shareable card (Screen 3) — presented from the dashboard Share button.
   @State private var showWeeklyRecap = false
+  // Review inbox (Screen 1) — pending captures awaiting Keep / Edit / Discard.
+  // A right-hand panel over the current screen, opened from a toolbar tray badge.
+  @StateObject private var reviewInboxStore = ReviewInboxStore()
+  @State private var showReviewInbox = false
   // Dismiss state for the Neo "no desktop access" banner (resets each launch).
   @State private var neoDesktopBannerDismissed = false
 
@@ -689,9 +693,12 @@ struct DesktopHomeView: View {
             },
             onCompose: { FloatingControlBarManager.shared.openAIInput() }
           ) {
-            // Right-side action cluster. The review-inbox tray badge (an
-            // in-flight change) drops in here alongside the recap share button
-            // without touching the header layout.
+            // Right-side action cluster: the review-inbox tray badge (all
+            // screens) sits beside the dashboard-only recap share button.
+            ReviewInboxTrayButton(store: reviewInboxStore) {
+              withAnimation(OmiMotion.overlay) { showReviewInbox = true }
+              Task { await reviewInboxStore.load() }
+            }
             if selectedIndex == SidebarNavItem.dashboard.rawValue {
               ToolbarIconButton(
                 systemImage: "square.and.arrow.up",
@@ -724,6 +731,26 @@ struct DesktopHomeView: View {
         .clipShape(RoundedRectangle(cornerRadius: OmiChrome.windowRadius, style: .continuous))
       }
       .padding(14)
+      .overlay {
+        // Review inbox slides in over the content column from the trailing edge,
+        // dimming the screen behind it. Tap-outside or the close button dismisses.
+        if showReviewInbox {
+          ZStack(alignment: .trailing) {
+            Color.black.opacity(0.3)
+              .ignoresSafeArea()
+              .contentShape(Rectangle())
+              .onTapGesture {
+                withAnimation(OmiMotion.overlay) { showReviewInbox = false }
+              }
+
+            ReviewInboxPanel(store: reviewInboxStore) {
+              withAnimation(OmiMotion.overlay) { showReviewInbox = false }
+            }
+            .transition(.move(edge: .trailing))
+          }
+          .clipShape(RoundedRectangle(cornerRadius: OmiChrome.windowRadius, style: .continuous))
+        }
+      }
     }
     .safeAreaInset(edge: .top, spacing: 0) {
       if usageLimiter.neoNeedsDesktopUpgrade && !neoDesktopBannerDismissed {
@@ -864,6 +891,10 @@ struct DesktopHomeView: View {
       // The chat panel is never open on startup (showChatPanel defaults to false),
       // but macOS restores the expanded window frame from the previous session.
       restorePreChatWindowWidth()
+    }
+    .task {
+      // Populate the review-inbox tray badge once the main shell is up.
+      await reviewInboxStore.load()
     }
   }
 }
