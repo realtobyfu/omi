@@ -5,16 +5,16 @@ import UniformTypeIdentifiers
 
 // MARK: - Task Category (by due date)
 
+/// The three brief sections (Screen 4 — Tasks full page):
+/// Today = overdue + due today, Later = any future-dated task, No deadline = no due date.
 enum TaskCategory: String, CaseIterable {
     case today = "Today"
-    case tomorrow = "Tomorrow"
     case later = "Later"
-    case noDeadline = "No Deadline"
+    case noDeadline = "No deadline"
 
     var icon: String {
         switch self {
         case .today: return "sun.max.fill"
-        case .tomorrow: return "sunrise.fill"
         case .later: return "calendar"
         case .noDeadline: return "tray.fill"
         }
@@ -23,9 +23,40 @@ enum TaskCategory: String, CaseIterable {
     var color: Color {
         switch self {
         case .today: return OmiColors.textPrimary
-        case .tomorrow: return OmiColors.textSecondary
         case .later: return OmiColors.textSecondary
         case .noDeadline: return OmiColors.textTertiary
+        }
+    }
+}
+
+// MARK: - Task Sort Mode (in-section display sort)
+
+/// Display-time sort applied within each section. `.manual` preserves the user's
+/// drag-reorder order (the default); the other modes are pure display overlays —
+/// they never write `sortOrder`, so switching back to Manual restores drag order.
+enum TaskSortMode: String, CaseIterable, Identifiable {
+    case manual
+    case dueDate
+    case priority
+    case category
+
+    var id: String { rawValue }
+
+    var displayName: String {
+        switch self {
+        case .manual: return "Manual order"
+        case .dueDate: return "Due date"
+        case .priority: return "Priority"
+        case .category: return "Category"
+        }
+    }
+
+    var icon: String {
+        switch self {
+        case .manual: return "hand.draw"
+        case .dueDate: return "calendar"
+        case .priority: return "flag"
+        case .category: return "tag"
         }
     }
 }
@@ -474,6 +505,17 @@ class TasksViewModel: ObservableObject {
             recomputeDisplayCaches()
         }
     }
+    /// In-section display sort. `.manual` honors drag-reorder; other modes overlay
+    /// a pure display sort without touching persisted `sortOrder`.
+    @Published var sortMode: TaskSortMode = .manual {
+        didSet {
+            if oldValue != sortMode {
+                keyboardSelectedTaskId = nil
+                recomputeDisplayCaches()
+            }
+        }
+    }
+
     // Filter tags (Memories-style dropdown)
     @Published var selectedTags: Set<TaskFilterTag> = [.todo, .last7Days] {
         didSet {
@@ -795,6 +837,12 @@ class TasksViewModel: ObservableObject {
             return []
         }
 
+        // Sort-mode override: a non-manual mode applies a pure display sort that
+        // ignores persisted sortOrder (so it's non-destructive and reversible).
+        if sortMode != .manual {
+            return Self.applySortMode(sortMode, to: tasks)
+        }
+
         // Primary: if any task in this category has a sortOrder, use sortOrder-based sorting
         let hasSortOrder = tasks.contains(where: { $0.sortOrder != nil })
         if hasSortOrder {
@@ -837,6 +885,46 @@ class TasksViewModel: ObservableObject {
             let bDue = b.dueAt ?? .distantFuture
             if aDue != bDue { return aDue < bDue }
             return a.createdAt > b.createdAt
+        }
+    }
+
+    /// Lower rank = higher priority (sorts first). Unknown/nil priority sinks below low.
+    private static func priorityRank(_ priority: String?) -> Int {
+        switch priority?.lowercased() {
+        case "high": return 0
+        case "medium": return 1
+        case "low": return 2
+        default: return 3
+        }
+    }
+
+    /// Pure display sort applied per section when a non-manual sort mode is active.
+    private static func applySortMode(_ mode: TaskSortMode, to tasks: [TaskActionItem]) -> [TaskActionItem] {
+        // Stable tie-breaker shared by every mode: due date ASC (nulls last), then newest first.
+        func dueThenRecent(_ a: TaskActionItem, _ b: TaskActionItem) -> Bool {
+            let aDue = a.dueAt ?? .distantFuture
+            let bDue = b.dueAt ?? .distantFuture
+            if aDue != bDue { return aDue < bDue }
+            return a.createdAt > b.createdAt
+        }
+        switch mode {
+        case .manual:
+            return tasks
+        case .dueDate:
+            return tasks.sorted(by: dueThenRecent)
+        case .priority:
+            return tasks.sorted { a, b in
+                let ra = priorityRank(a.priority), rb = priorityRank(b.priority)
+                if ra != rb { return ra < rb }
+                return dueThenRecent(a, b)
+            }
+        case .category:
+            return tasks.sorted { a, b in
+                let ca = a.tags.first ?? a.category ?? "\u{10FFFF}"
+                let cb = b.tags.first ?? b.category ?? "\u{10FFFF}"
+                if ca != cb { return ca.localizedCaseInsensitiveCompare(cb) == .orderedAscending }
+                return dueThenRecent(a, b)
+            }
         }
     }
 
@@ -1695,7 +1783,7 @@ class TasksViewModel: ObservableObject {
         categorizedTasks = result
 
         // Debug logging
-        log("TasksViewModel: Categorized \(displayTasks.count) tasks - Today: \(result[.today]?.count ?? 0), Tomorrow: \(result[.tomorrow]?.count ?? 0), Later: \(result[.later]?.count ?? 0), No Deadline: \(result[.noDeadline]?.count ?? 0)")
+        log("TasksViewModel: Categorized \(displayTasks.count) tasks - Today: \(result[.today]?.count ?? 0), Later: \(result[.later]?.count ?? 0), No deadline: \(result[.noDeadline]?.count ?? 0)")
     }
 
     /// Load more filtered/search results (pagination within already-queried results)
@@ -1783,11 +1871,9 @@ class TasksViewModel: ObservableObject {
             return .noDeadline
         }
 
-        // Overdue and today's tasks go into "Today" category (like Flutter)
+        // Brief sections: Today = overdue + due today; Later = any future-dated task.
         if dueAt < startOfTomorrow {
             return .today
-        } else if dueAt < startOfDayAfterTomorrow {
-            return .tomorrow
         } else {
             return .later
         }
@@ -2111,7 +2197,6 @@ class TasksViewModel: ObservableObject {
         let startOfToday = cal.startOfDay(for: Date())
         switch category {
         case .today: return cal.date(bySettingHour: 23, minute: 59, second: 0, of: Date())
-        case .tomorrow: return cal.date(byAdding: .day, value: 1, to: startOfToday)
         case .later: return cal.date(byAdding: .day, value: 7, to: startOfToday)
         case .noDeadline: return nil
         }
@@ -2574,6 +2659,7 @@ struct TasksPage: View {
                 if viewModel.hasNonDefaultFilters {
                     saveFilterButton
                 }
+                sortMenuButton
                 filterDropdownButton
             } else {
                 multiSelectControls
@@ -2719,6 +2805,35 @@ struct TasksPage: View {
         .popover(isPresented: $showFilterPopover, arrowEdge: .bottom) {
             filterPopover
         }
+    }
+
+    /// Sort menu — orders tasks within each section (Today / Later / No deadline).
+    /// Glass chrome lives on the header bar; this is a native Menu on top of it.
+    private var sortMenuButton: some View {
+        Menu {
+            Picker("Sort by", selection: $viewModel.sortMode) {
+                ForEach(TaskSortMode.allCases) { mode in
+                    Label(mode.displayName, systemImage: mode.icon).tag(mode)
+                }
+            }
+            .pickerStyle(.inline)
+        } label: {
+            Image(systemName: "arrow.up.arrow.down")
+                .scaledFont(size: 12)
+                .foregroundColor(viewModel.sortMode != .manual ? OmiColors.textPrimary : OmiColors.textSecondary)
+                .padding(.horizontal, 10)
+                .padding(.vertical, 8)
+                .background(OmiColors.backgroundSecondary)
+                .cornerRadius(8)
+                .overlay(
+                    RoundedRectangle(cornerRadius: 8)
+                        .stroke(viewModel.sortMode != .manual ? OmiColors.border : Color.clear, lineWidth: 1)
+                )
+        }
+        .menuStyle(.borderlessButton)
+        .menuIndicator(.hidden)
+        .fixedSize()
+        .help("Sort tasks within sections")
     }
 
     private var filterPopover: some View {
@@ -3459,6 +3574,17 @@ struct TaskCategorySection: View {
                     .scaledFont(size: 15, weight: .semibold)
                     .foregroundColor(OmiColors.textPrimary)
 
+                // Section count badge — every section shows label + count (brief Screen 4).
+                Text("\(orderedTasks.count)")
+                    .scaledFont(size: 12, weight: .medium)
+                    .foregroundColor(OmiColors.textTertiary)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 2)
+                    .background(
+                        Capsule()
+                            .fill(OmiColors.textTertiary.opacity(0.1))
+                    )
+
                 Spacer()
 
                 if category == .today {
@@ -3472,17 +3598,7 @@ struct TaskCategorySection: View {
                     }
                     .buttonStyle(.plain)
                     .contentShape(Rectangle())
-                    .help("Clean today's tasks")
-                } else {
-                    Text("\(orderedTasks.count)")
-                        .scaledFont(size: 12, weight: .medium)
-                        .foregroundColor(OmiColors.textTertiary)
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 2)
-                        .background(
-                            Capsule()
-                                .fill(OmiColors.textTertiary.opacity(0.1))
-                        )
+                    .help("Clear today's deadlines")
                 }
 
             }
